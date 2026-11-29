@@ -22,7 +22,54 @@ function load() {
   return ws;
 }
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(watches)); } catch {}
+  try {
+    localStorage.setItem(KEY, JSON.stringify(watches));
+    saveFailed = false;
+  } catch {
+    // Private mode, blocked site data or a full quota: tell the user once.
+    if (!saveFailed) { saveFailed = true; updateStorageNote(); }
+  }
+}
+
+// ---------- persistent storage ----------
+// Without this the browser may evict localStorage under storage pressure (and Safari
+// wipes it after 7 days of non-use for non-installed sites). Chrome/Edge decide
+// silently (usually yes for installed or frequently used apps), Firefox asks the user,
+// Safari 17+ supports it. We ask at startup when there is data, and once more on the
+// first Start per session, since some browsers only honour/prompt after a user gesture.
+
+let saveFailed = false;
+let persisted = null; // null = unknown / API unavailable, true / false = browser's answer
+let askedOnGesture = false;
+let noteDismissed = false;
+
+async function requestPersistence(fromGesture) {
+  const s = navigator.storage;
+  if (!s?.persist || persisted) return;
+  if (fromGesture) {
+    if (askedOnGesture) return;
+    askedOnGesture = true;
+  }
+  try {
+    persisted = (await s.persisted()) || (await s.persist());
+  } catch {
+    persisted = false;
+  }
+  updateStorageNote();
+}
+
+function updateStorageNote() {
+  const note = $('#storageNote');
+  let msg = '';
+  if (noteDismissed) {
+    msg = '';
+  } else if (saveFailed) {
+    msg = 'This browser isn’t letting the app save (private window or blocked site data?). Timings will be lost when the page closes — use “Copy all” to keep them.';
+  } else if (persisted === false && watches.length) {
+    msg = 'The browser hasn’t agreed to keep this data permanently, so it may delete these timings if storage runs low. Installing the app usually fixes this; “Copy all” makes a backup.';
+  }
+  note.querySelector('.msg').textContent = msg;
+  note.hidden = !msg;
 }
 
 const isRunning = (w) => w.segs.length > 0 && w.segs[w.segs.length - 1][1] == null;
@@ -81,7 +128,7 @@ const buzz = (pattern) => { try { navigator.vibrate?.(pattern); } catch {} };
 function toggle(w) {
   const now = Date.now();
   if (isRunning(w)) { w.segs[w.segs.length - 1][1] = now; buzz([30, 60, 30]); }
-  else { w.segs.push([now, null]); buzz(40); }
+  else { w.segs.push([now, null]); buzz(40); requestPersistence(true); }
   commit();
 }
 
@@ -179,6 +226,7 @@ function renderList() {
     if (list.children[i] !== li) list.insertBefore(li, list.children[i] ?? null);
   }
   $('#empty').hidden = watches.length > 0;
+  updateStorageNote();
 }
 
 const roundName = (w, i) => (i < w.laps.length ? w.laps[i].name : w.cur) || `R${i + 1}`;
@@ -426,6 +474,8 @@ document.addEventListener('keydown', (e) => {
 
 renderList();
 tick();
+if (watches.length) requestPersistence(false);
+$('#storageNote .dismiss').addEventListener('click', () => { noteDismissed = true; updateStorageNote(); });
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
