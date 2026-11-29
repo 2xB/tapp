@@ -1,0 +1,13 @@
+{
+  "name": "Stopwatches",
+  "short_name": "Stopwatches",
+  "description": "Multiple concurrent stopwatches with a piano-roll timeline.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#16181d",
+  "theme_color": "#16181d",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

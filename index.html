@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#16181d">
+  <meta name="description" content="Multiple concurrent stopwatches with a piano-roll timeline.">
+  <title>Stopwatches</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <canvas id="roll" aria-label="Timeline of all stopwatches"></canvas>
+  </header>
+
+  <main>
+    <ul id="list"></ul>
+    <p id="empty" hidden>No stopwatches yet.</p>
+  </main>
+
+  <footer>
+    <button id="add" class="primary">+ Stopwatch</button>
+    <button id="stopAll">Stop all</button>
+    <button id="copyAll" title="Copy all timings (C)">Copy all</button>
+    <button id="clear">Clear timeline</button>
+  </footer>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <template id="item">
+    <li class="sw">
+      <span class="swatch"></span>
+      <label class="label">
+        <span class="num"></span>
+        <input class="name" type="text" spellcheck="false" maxlength="60" placeholder="Name…" aria-label="Stopwatch name" title="Click to rename">
+        <span class="pen" aria-hidden="true">✎</span>
+      </label>
+      <span class="time">0:00.00</span>
+      <span class="round"></span>
+      <div class="btns">
+        <button class="toggle">Start</button>
+        <button class="lap" title="New round">Round</button>
+      </div>
+      <div class="tools">
+        <button class="copy" title="Copy timings" aria-label="Copy timings">⧉</button>
+        <button class="reset" title="Reset" aria-label="Reset">↺</button>
+        <button class="del" title="Delete" aria-label="Delete">✕</button>
+      </div>
+      <ol class="laps"></ol>
+    </li>
+  </template>
+
+  <script src="app.js"></script>
+</body>
+</html>
