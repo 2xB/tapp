@@ -11,8 +11,36 @@ const tpl = $('#item');
 const canvas = $('#roll');
 const ctx = canvas.getContext('2d');
 
-let watches = load();
+// index.html?demo shows built-in sample data (in memory only: nothing is saved, the real data
+// stays untouched); &theme=light|dark forces a theme for that visit. Used for the README screenshots.
+const params = new URLSearchParams(location.search);
+const DEMO = params.has('demo');
+
+let watches = DEMO ? demoData(Date.now()) : load();
 let rafId = 0;
+
+function demoData(n) {
+  const M = 60_000;
+  const mk = (num, name, segs, laps, cur = '') => ({ id: `demo${num}`, num, name, hue: 0, segs, laps, cur });
+  return [
+    mk(1, 'Anna', [[n - 62 * M, n - 49 * M], [n - 12 * M, null]], [
+      { at: n - 58 * M, total: 4 * M, name: 'Warm-up' },
+      { at: n - 53.5 * M, total: 8.5 * M },
+      { at: n - 49 * M, total: 13 * M },
+      { at: n - 6.8 * M, total: 18.2 * M },
+    ]),
+    mk(2, 'Ben', [[n - 60 * M, n - 47 * M], [n - 20 * M, n - 8 * M]], [
+      { at: n - 55.6 * M, total: 4.4 * M, name: 'Warm-up' },
+      { at: n - 51 * M, total: 9 * M },
+      { at: n - 14 * M, total: 19 * M },
+    ]),
+    mk(3, 'Cleo', [[n - 9 * M, null]], [{ at: n - 5 * M, total: 4 * M, name: 'Warm-up' }]),
+    mk(4, 'Dev', [[n - 61 * M, n - 50 * M]], [
+      { at: n - 56.5 * M, total: 4.5 * M, name: 'Warm-up' },
+      { at: n - 52 * M, total: 9 * M },
+    ]),
+  ];
+}
 
 function load() {
   let ws = [];
@@ -22,6 +50,7 @@ function load() {
   return ws;
 }
 function save() {
+  if (DEMO) return; // demo data is never stored
   try {
     localStorage.setItem(KEY, JSON.stringify(watches));
     saveFailed = false;
@@ -146,7 +175,7 @@ const buzz = (pattern) => { try { navigator.vibrate?.(pattern); } catch {} };
 function toggle(w) {
   const now = Date.now();
   if (isRunning(w)) { w.segs[w.segs.length - 1][1] = now; buzz([30, 60, 30]); }
-  else { w.segs.push([now, null]); buzz(40); requestPersistence(true); }
+  else { w.segs.push([now, null]); buzz(40); if (!DEMO) requestPersistence(true); }
   commit();
 }
 
@@ -204,7 +233,7 @@ function clearAll() {
 function exportData(now) {
   const iso = (t) => (t > 1e12 ? new Date(t).toISOString() : null); // null: history compacted by an old "Clear timeline"
   return {
-    app: 'Stopwatches',
+    app: 'Tapp',
     exportedAt: new Date(now).toISOString(),
     stopwatches: watches.map((w) => {
       const total = elapsed(w, now);
@@ -238,7 +267,7 @@ function exportData(now) {
 // was saved is restored as stopped at that moment (the file is a snapshot).
 function importData(obj) {
   const list = Array.isArray(obj?.raw) ? obj.raw : Array.isArray(obj) ? obj : null;
-  if (!list) throw new Error('not a Stopwatches file');
+  if (!list) throw new Error('not a Tapp file');
   const savedAt = Date.parse(obj?.exportedAt) || Date.now();
   const num = (x) => typeof x === 'number' && Number.isFinite(x);
   const str = (x) => (typeof x === 'string' ? x.slice(0, 60) : '');
@@ -269,7 +298,7 @@ async function openFile(file) {
   try {
     imported = importData(JSON.parse(await file.text()));
   } catch {
-    return toast('Couldn’t open: not a Stopwatches file');
+    return toast('Couldn’t open: not a Tapp file');
   }
   if (watches.length && !confirm(`Replace the current ${watches.length} stopwatch${watches.length > 1 ? 'es' : ''} with the ${imported.length} from “${file.name}”?`)) return;
   watches = imported;
@@ -285,7 +314,7 @@ function downloadData() {
   const now = Date.now();
   const d = new Date(now);
   const p = (x) => String(x).padStart(2, '0');
-  const name = `stopwatches-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.json`;
+  const name = `tapp-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.json`;
   const blob = new Blob([JSON.stringify(exportData(now), null, 2)], { type: 'application/json' });
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
   document.body.appendChild(a);
@@ -1005,6 +1034,8 @@ const THEMES = {
 };
 let theme = 'auto';
 try { theme = THEMES[localStorage.getItem(THEME_KEY)] ? localStorage.getItem(THEME_KEY) : 'auto'; } catch {}
+const forcedTheme = params.get('theme');
+if (THEMES[forcedTheme]) theme = forcedTheme; // ?theme=… for this visit only
 
 function applyTheme() {
   const root = document.documentElement;
@@ -1022,7 +1053,7 @@ function applyTheme() {
 
 $('#theme').addEventListener('click', () => {
   theme = { auto: 'light', light: 'dark', dark: 'auto' }[theme];
-  try {
+  if (!DEMO) try {
     if (theme === 'auto') localStorage.removeItem(THEME_KEY);
     else localStorage.setItem(THEME_KEY, theme);
   } catch {}
@@ -1031,10 +1062,10 @@ $('#theme').addEventListener('click', () => {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 applyTheme();
 // Remember whether the comparison is open (per browser; purely a convenience).
-try { $('#compare').open = localStorage.getItem('stopwatches.compareOpen') === '1'; } catch {}
+try { $('#compare').open = DEMO || localStorage.getItem('stopwatches.compareOpen') === '1'; } catch {}
 $('#compare').addEventListener('toggle', () => {
   if ($('#compare').open) fillCompare(Date.now());
-  try { localStorage.setItem('stopwatches.compareOpen', $('#compare').open ? '1' : '0'); } catch {}
+  if (!DEMO) try { localStorage.setItem('stopwatches.compareOpen', $('#compare').open ? '1' : '0'); } catch {}
 });
 $('#clear').addEventListener('click', clearAll);
 $('#download').addEventListener('click', downloadData);
@@ -1053,7 +1084,7 @@ document.addEventListener('drop', (e) => {
 });
 window.addEventListener('resize', () => drawRoll(rollNow()));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
-window.addEventListener('storage', (e) => { if (e.key === KEY) { watches = load(); list.textContent = ''; commit(); } });
+window.addEventListener('storage', (e) => { if (e.key === KEY && !DEMO) { watches = load(); list.textContent = ''; commit(); } });
 document.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'c') { copyAll(); return; }
@@ -1070,9 +1101,10 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'r') watches.filter(isRunning).forEach(lap);
 });
 
+if (DEMO) openRounds.add('demo2:2'); // show a round breakdown in the demo
 renderList();
 tick();
-if (watches.length) requestPersistence(false);
+if (watches.length && !DEMO) requestPersistence(false);
 $('#storageNote .dismiss').addEventListener('click', () => { noteDismissed = true; updateStorageNote(); });
 
 if ('serviceWorker' in navigator) {

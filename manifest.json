@@ -1,7 +1,7 @@
 {
-  "name": "Stopwatches",
-  "short_name": "Stopwatches",
-  "description": "Multiple concurrent stopwatches with a piano-roll timeline.",
+  "name": "Tapp: The timing app",
+  "short_name": "Tapp",
+  "description": "Tapp: The timing app. Multiple concurrent stopwatches with rounds and a piano-roll timeline.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
