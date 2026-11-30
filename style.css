@@ -74,6 +74,16 @@ body {
   flex-direction: column;
   -webkit-tap-highlight-color: transparent;
   -webkit-text-size-adjust: 100%;
+  /* No text selection or long-press callouts: on phones they pop up while tapping around.
+     Timings are copied with the Copy buttons instead. Text fields stay editable/selectable. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+input, textarea {
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: default;
 }
 
 header {
