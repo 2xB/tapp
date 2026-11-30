@@ -153,13 +153,45 @@ function create(num = lowestFree()) {
   return w;
 }
 
-// Add, start, and put the cursor in the name field so the user can type a name right away.
+// Add and start. With a mouse/trackpad, also put the cursor in the name field so a name can be
+// typed right away; on touch screens that would pop up the on-screen keyboard, so don't.
 function add() {
   const w = create();
   toggle(w);
-  const input = list.querySelector(`[data-id="${w.id}"] .name`);
-  input?.focus();
-  input?.select();
+  if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  // Deferred: when triggered on mouse-down, the browser would otherwise move focus back to the button.
+  setTimeout(() => {
+    const input = list.querySelector(`[data-id="${w.id}"] .name`);
+    input?.focus();
+    input?.select();
+  });
+}
+
+// All buttons run their action the moment they're pressed down (finger/mouse down), not on
+// release. Keyboard activation (Enter/Space) still works via click; the click that follows a
+// press is swallowed so the action doesn't run twice.
+// `activation`: actions that browsers only allow from a "real" user activation (clipboard, file
+// picker, downloads). A touch going down doesn't count as one, so on touch screens those act on
+// release (the normal click); with a mouse they still act on press.
+function onPress(el, fn, { activation = false } = {}) {
+  let pressed = false;
+  let timer = 0;
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || el.disabled) return;
+    if (activation && e.pointerType !== 'mouse') return;
+    pressed = true;
+    clearTimeout(timer);
+    // Fallback reset in case no pointerup arrives (e.g. a confirm() dialog swallowed it).
+    timer = setTimeout(() => { pressed = false; }, 1500);
+    fn();
+  });
+  const release = () => { clearTimeout(timer); timer = setTimeout(() => { pressed = false; }, 600); };
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointercancel', release);
+  el.addEventListener('click', () => {
+    if (pressed) { pressed = false; return; }
+    fn();
+  });
 }
 
 // Number key k: if stopwatch #k doesn't exist, create just that one and start it.
@@ -357,11 +389,11 @@ function renderList() {
         name.value = w.name = v || `Stopwatch ${w.num}`;
         save();
       });
-      li.querySelector('.toggle').addEventListener('click', () => toggle(w));
-      li.querySelector('.lap').addEventListener('click', () => lap(w));
-      li.querySelector('.copy').addEventListener('click', () => copyWatch(w));
-      li.querySelector('.reset').addEventListener('click', () => reset(w));
-      li.querySelector('.del').addEventListener('click', () => remove(w));
+      onPress(li.querySelector('.toggle'), () => toggle(w));
+      onPress(li.querySelector('.lap'), () => lap(w));
+      onPress(li.querySelector('.copy'), () => copyWatch(w), { activation: true });
+      onPress(li.querySelector('.reset'), () => reset(w));
+      onPress(li.querySelector('.del'), () => remove(w));
       wireRoundHover(w, li.querySelector('.laps'));
     }
     li.style.setProperty('--c', color(w));
@@ -440,7 +472,7 @@ function renderLaps(w, ol) {
         title: isOpen ? 'Hide gaps' : 'Show gaps',
       });
       toggle.setAttribute('aria-expanded', isOpen);
-      toggle.addEventListener('click', () => {
+      onPress(toggle, () => {
         isOpen ? openRounds.delete(key) : openRounds.add(key);
         renderLaps(w, ol);
         updateTimes(Date.now());
@@ -1020,10 +1052,10 @@ function tick() {
 
 // ---------- wiring ----------
 
-$('#add').addEventListener('click', add);
-$('#stopAll').addEventListener('click', pauseAll);
-$('#copyAll').addEventListener('click', copyAll);
-$('#copyCmp').addEventListener('click', copyCompare);
+onPress($('#add'), add);
+onPress($('#stopAll'), pauseAll);
+onPress($('#copyAll'), copyAll, { activation: true });
+onPress($('#copyCmp'), copyCompare, { activation: true });
 
 // ---------- theme: system → light → dark ----------
 const THEME_KEY = 'stopwatches.theme';
@@ -1051,7 +1083,7 @@ function applyTheme() {
   drawRoll(rollNow()); // the canvas reads its colours from CSS
 }
 
-$('#theme').addEventListener('click', () => {
+onPress($('#theme'), () => {
   theme = { auto: 'light', light: 'dark', dark: 'auto' }[theme];
   if (!DEMO) try {
     if (theme === 'auto') localStorage.removeItem(THEME_KEY);
@@ -1067,9 +1099,9 @@ $('#compare').addEventListener('toggle', () => {
   if ($('#compare').open) fillCompare(Date.now());
   if (!DEMO) try { localStorage.setItem('stopwatches.compareOpen', $('#compare').open ? '1' : '0'); } catch {}
 });
-$('#clear').addEventListener('click', clearAll);
-$('#download').addEventListener('click', downloadData);
-$('#open').addEventListener('click', () => $('#file').click());
+onPress($('#clear'), clearAll);
+onPress($('#download'), downloadData, { activation: true });
+onPress($('#open'), () => $('#file').click(), { activation: true });
 $('#file').addEventListener('change', (e) => {
   openFile(e.target.files[0]);
   e.target.value = ''; // allow opening the same file again
@@ -1105,7 +1137,7 @@ if (DEMO) openRounds.add('demo2:2'); // show a round breakdown in the demo
 renderList();
 tick();
 if (watches.length && !DEMO) requestPersistence(false);
-$('#storageNote .dismiss').addEventListener('click', () => { noteDismissed = true; updateStorageNote(); });
+onPress($('#storageNote .dismiss'), () => { noteDismissed = true; updateStorageNote(); });
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
