@@ -37,10 +37,10 @@ body {
 header {
   background: var(--panel);
   border-bottom: 1px solid var(--line);
-  padding: calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 4px calc(12px + env(safe-area-inset-left));
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
 
-#roll { display: block; width: 100%; height: 40px; }
+#roll { display: block; width: 100%; height: 40px; touch-action: manipulation; }
 
 main {
   flex: 1;

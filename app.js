@@ -361,8 +361,104 @@ function updateTimes(now) {
 
 // ---------- piano roll ----------
 
-const ROW = 6, GAP = 2, AXIS = 12, MIN_SPAN = 60_000;
+const ROW = 6, GAP = 2, AXIS = 13, MIN_SPAN = 60_000;
 const STEPS = [1, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200].map((s) => s * 1000);
+// Idle stretches (no stopwatch running) longer than this get squeezed into a fixed-width break.
+const BREAK_PX = 6, MARGIN_PX = 8, COLLAPSE_MIN = 30_000, COLLAPSE_FRAC = 0.1;
+
+const fmtGap = (ms) => {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
+};
+
+// Piecewise time → x mapping: linear pieces for active time, fixed-width pieces for collapsed gaps.
+function timeScale(now, width) {
+  const iv = [];
+  for (const w of watches) for (const [a, b] of w.segs) if (a > 1e12) iv.push([a, b ?? now]);
+  iv.sort((p, q) => p[0] - q[0]);
+  const merged = [];
+  for (const [a, b] of iv) {
+    const m = merged[merged.length - 1];
+    if (m && a <= m[1]) m[1] = Math.max(m[1], b);
+    else merged.push([a, b]);
+  }
+
+  const start = merged.length ? merged[0][0] : now;
+  const limit = Math.max(COLLAPSE_MIN, (now - start) * COLLAPSE_FRAC);
+  // Each long idle stretch is keyed by the moment it began (stable across frames), so a
+  // gap the user expanded stays expanded. Expanded ones are simply drawn at true scale.
+  const gaps = [], open = [];
+  merged.forEach(([, end], i) => {
+    const next = i + 1 < merged.length ? merged[i + 1][0] : now; // trailing idle time counts too
+    if (next - end <= limit) return;
+    const g = { g1: end, g2: next, key: end, len: next - end };
+    (expandedGaps.has(end) ? open : gaps).push(g);
+  });
+
+  const gapSum = () => gaps.reduce((sum, g) => sum + (g.g2 - g.g1), 0);
+  const linW = Math.max(width - gaps.length * BREAK_PX, 1);
+  let t0 = start;
+  let linear = Math.max(now - start - gapSum(), MIN_SPAN);
+
+  // Keep a little idle time (~MARGIN_PX on screen) on both sides of each gap so the
+  // roll visibly continues before it breaks. The trailing gap (up to now) gets it on the left only.
+  const margin = (MARGIN_PX * linear) / linW;
+  for (const g of gaps) {
+    const m = Math.min(margin, g.len / 4);
+    g.g1 += m;
+    if (g.g2 < now) g.g2 -= m;
+  }
+  linear = now - start - gapSum();
+  if (linear < MIN_SPAN) { t0 -= MIN_SPAN - linear; linear = MIN_SPAN; }
+
+  const k = linW / linear;
+  const pieces = [];
+  let t = t0, px = 0;
+  for (const { g1, g2, key, len } of gaps) {
+    pieces.push({ t1: t, t2: g1, x1: px, x2: (px += (g1 - t) * k) });
+    pieces.push({ t1: g1, t2: g2, x1: px, x2: (px += BREAK_PX), gap: true, key, len });
+    t = g2;
+  }
+  pieces.push({ t1: t, t2: now, x1: px, x2: px + (now - t) * k });
+
+  const x = (tt) => {
+    for (const p of pieces) {
+      if (tt <= p.t2) {
+        const f = p.t2 > p.t1 ? (Math.max(tt, p.t1) - p.t1) / (p.t2 - p.t1) : 0;
+        return p.x1 + f * (p.x2 - p.x1);
+      }
+    }
+    return width;
+  };
+  return { x, pieces, open, linear, linW };
+}
+
+// ---------- expandable gaps ----------
+
+const expandedGaps = new Set(); // keys (idle-start times) of gaps the user opened
+let rollHits = []; // [{ l, r, key, expanded }] in CSS px, refreshed on every draw
+
+function rollHitAt(e) {
+  const px = e.clientX - canvas.getBoundingClientRect().left;
+  return rollHits.find((h) => px >= h.l && px <= h.r);
+}
+
+canvas.addEventListener('click', (e) => {
+  const hit = rollHitAt(e);
+  if (!hit) return;
+  if (hit.expanded) expandedGaps.delete(hit.key);
+  else expandedGaps.add(hit.key);
+  buzz(10);
+  drawRoll(Date.now());
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  const hit = rollHitAt(e);
+  canvas.style.cursor = hit ? (hit.expanded ? 'zoom-out' : 'zoom-in') : '';
+  canvas.title = hit ? (hit.expanded ? 'Collapse gap' : 'Expand gap') : '';
+});
 
 function drawRoll(now) {
   const rows = Math.max(watches.length, 1);
@@ -382,30 +478,21 @@ function drawRoll(now) {
   const panelC = css.getPropertyValue('--panel').trim();
   const mutedC = css.getPropertyValue('--muted').trim();
 
-  // Time window: earliest real start (wall-clock) → now.
-  let t0 = now;
-  for (const w of watches) for (const [a] of w.segs) if (a > 1e12 && a < t0) t0 = a;
-  const span = Math.max(now - t0, MIN_SPAN);
-  t0 = now - span;
-  const x = (t) => ((t - t0) / span) * cssW;
+  const { x, pieces, open, linear, linW } = timeScale(now, cssW);
   const rollH = rows * (ROW + GAP);
 
-  // Grid + labels
-  const step = STEPS.find((s) => span / s <= Math.max(2, cssW / 70)) ?? STEPS[STEPS.length - 1];
-  ctx.font = '9px system-ui, sans-serif';
-  ctx.textBaseline = 'top';
-  ctx.fillStyle = mutedC;
+  // Grid lines, one set per active piece
+  const step = STEPS.find((s) => linear / s <= Math.max(2, linW / 70)) ?? STEPS[STEPS.length - 1];
+  const ticks = [];
   ctx.strokeStyle = lineC;
   ctx.lineWidth = 1;
-  for (let t = Math.ceil(t0 / step) * step; t <= now; t += step) {
-    const px = Math.round(x(t)) + 0.5;
-    ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, rollH); ctx.stroke();
-    const d = new Date(t);
-    const label = step < 60_000
-      ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-      : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const tw = ctx.measureText(label).width;
-    if (px + tw / 2 < cssW && px - tw / 2 > 0) ctx.fillText(label, px - tw / 2, rollH + 2);
+  for (const p of pieces) {
+    if (p.gap) continue;
+    for (let t = Math.ceil(p.t1 / step) * step; t <= p.t2; t += step) {
+      const px = Math.round(x(t)) + 0.5;
+      ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, rollH); ctx.stroke();
+      ticks.push([t, px]);
+    }
   }
 
   // Bars
@@ -428,6 +515,50 @@ function drawRoll(now) {
       ctx.fillRect(x(l.at) - 0.75, y, 1.5, ROW);
     }
   });
+
+  // Collapsed gaps: blank band with a "||" break mark
+  rollHits = [];
+  ctx.fillStyle = mutedC;
+  for (const p of pieces) {
+    if (!p.gap) continue;
+    ctx.clearRect(p.x1, 0, p.x2 - p.x1, rollH);
+    // Lines sit on the band's edges, flush against the bars on either side.
+    ctx.fillRect(Math.floor(p.x1), 0, 1, rollH);
+    ctx.fillRect(Math.ceil(p.x2) - 1, 0, 1, rollH);
+    const mid = (p.x1 + p.x2) / 2;
+    rollHits.push({ l: mid - 14, r: mid + 14, key: p.key, expanded: false }); // finger-sized target
+  }
+
+  // Expanded gaps: faint tinted band with edge lines; tapping inside collapses it again.
+  for (const g of open) {
+    const x1 = x(g.g1), x2 = x(g.g2);
+    ctx.globalAlpha = 0.08;
+    ctx.fillRect(x1, 0, x2 - x1, rollH);
+    ctx.globalAlpha = 0.5;
+    ctx.fillRect(Math.floor(x1), 0, 1, rollH);
+    if (g.g2 < now) ctx.fillRect(Math.ceil(x2) - 1, 0, 1, rollH);
+    ctx.globalAlpha = 1;
+    rollHits.push({ l: x1, r: x2, key: g.key, expanded: true });
+  }
+
+  // Labels: gap durations first (they matter most), then clock times where there's room.
+  ctx.font = '9px system-ui, sans-serif';
+  ctx.textBaseline = 'top';
+  const taken = [];
+  const label = (text, cx, colour, clamp) => {
+    const tw = ctx.measureText(text).width;
+    let left = cx - tw / 2;
+    if (clamp) left = Math.min(Math.max(left, 0), cssW - tw);
+    else if (left < 0 || left + tw > cssW) return;
+    if (taken.some(([l, r]) => left < r + 4 && left + tw > l - 4)) return;
+    taken.push([left, left + tw]);
+    ctx.fillStyle = colour;
+    ctx.fillText(text, left, rollH + 2);
+  };
+  for (const p of pieces) if (p.gap) label(fmtGap(p.len), (p.x1 + p.x2) / 2, mutedC, true);
+  for (const g of open) label(`◂ ${fmtGap(g.len)} ▸`, (x(g.g1) + x(g.g2)) / 2, mutedC, true);
+  const opts = step < 60_000 ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' };
+  for (const [t, px] of ticks) label(new Date(t).toLocaleTimeString([], opts), px, mutedC, false);
 
   // "Now" marker
   ctx.fillStyle = mutedC;
