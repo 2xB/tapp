@@ -475,7 +475,6 @@ function drawRoll(now) {
 
   const css = getComputedStyle(document.documentElement);
   const lineC = css.getPropertyValue('--line').trim();
-  const panelC = css.getPropertyValue('--panel').trim();
   const mutedC = css.getPropertyValue('--muted').trim();
 
   const { x, pieces, open, linear, linW } = timeScale(now, cssW);
@@ -503,16 +502,24 @@ function drawRoll(now) {
     ctx.fillRect(0, y, cssW, ROW);
     ctx.globalAlpha = 1;
     ctx.fillStyle = color(w);
+    const bars = [];
     for (const [a, b] of w.segs) {
       if (a < 1e12) continue; // compacted history has no wall-clock position
       const x1 = x(a), x2 = x(b ?? now);
-      ctx.fillRect(x1, y, Math.max(x2 - x1, 1.5), ROW);
+      const bw = Math.max(x2 - x1, 1.5);
+      ctx.fillRect(x1, y, bw, ROW);
+      bars.push([a, b ?? now, x1, bw]);
     }
-    // Round boundaries: a thin notch cut into the bar.
-    ctx.fillStyle = panelC;
+    // Round boundaries: a 1px dark tick in the stopwatch's own colour, kept inside the bar it
+    // belongs to; skipped when the bar is too narrow to show both (the bar itself stays visible).
+    ctx.fillStyle = color(w, 28);
     for (const l of w.laps) {
       if (l.at < 1e12) continue;
-      ctx.fillRect(x(l.at) - 0.75, y, 1.5, ROW);
+      const bar = bars.find(([a, b]) => l.at >= a && l.at <= b);
+      if (!bar || bar[3] < 3) continue;
+      const [, , x1, bw] = bar;
+      const tx = Math.min(Math.max(x(l.at) - 0.5, x1), x1 + bw - 1);
+      ctx.fillRect(tx, y, 1, ROW);
     }
   });
 
