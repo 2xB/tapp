@@ -12,6 +12,8 @@ stopwatch was running.
 
 It's plain HTML, CSS and JavaScript: no frameworks, no build step and no dependencies.
 
+**Live:** https://2xb.github.io/tapp/
+
 ![Desktop, light theme](docs/desktop-light.png)
 
 | Dark theme | Phone (light / dark) |
@@ -52,6 +54,16 @@ npx serve .
 Opening `index.html` directly also works, but installing the app and using it offline need a
 server (or `localhost`).
 
+### Deployment
+
+Every push to `main` publishes the app to GitHub Pages through
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml). It copies the static files as they
+are; there's nothing to build. One-time setup: in the repository's **Settings → Pages**, set
+**Source** to **GitHub Actions**.
+
+When you change any app file, bump `VERSION` in `sw.js`. Otherwise installed copies keep serving
+the old offline cache until their next network check.
+
 ## Data
 
 Everything is stored in the browser's `localStorage` on your device. The app asks the browser to
@@ -86,3 +98,4 @@ change.
 | `manifest.json`, `icon.svg` | App install metadata and icon |
 | `tools/` | Screenshot script and phone preview page |
 | `docs/` | Generated screenshots |
+| `.github/workflows/pages.yml` | GitHub Pages deployment |
