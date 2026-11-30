@@ -204,7 +204,7 @@ function renderList() {
       // Enter confirms, Escape reverts, an empty name falls back to "Stopwatch N".
       let before = w.name;
       name.addEventListener('focus', () => { before = w.name; });
-      name.addEventListener('input', () => { w.name = name.value; save(); });
+      name.addEventListener('input', () => { w.name = name.value; save(); renderCompare(); });
       name.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') name.blur();
         if (e.key === 'Escape') { name.value = w.name = before; name.blur(); }
@@ -234,6 +234,7 @@ function renderList() {
   }
   $('#empty').hidden = watches.length > 0;
   updateStorageNote();
+  renderCompare();
 }
 
 const roundName = (w, i) => (i < w.laps.length ? w.laps[i].name : w.cur) || `R${i + 1}`;
@@ -251,7 +252,7 @@ function roundInput(placeholder, value, set) {
   input.setAttribute('aria-label', `Name of round ${placeholder}`);
   let before = input.value;
   input.addEventListener('focus', () => { before = input.value; });
-  input.addEventListener('input', () => { set(input.value.trim()); save(); });
+  input.addEventListener('input', () => { set(input.value.trim()); save(); renderCompare(); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') input.blur();
     if (e.key === 'Escape') { input.value = before; set(before.trim()); save(); input.blur(); }
@@ -282,11 +283,6 @@ function renderLaps(w, ol) {
   if (!w.laps.length) return;
   const now = Date.now();
   const splits = w.laps.map((l, i) => l.total - (i ? w.laps[i - 1].total : 0));
-  // Fastest/slowest only among rounds with real time in them (zero-length ones come from
-  // pressing Round repeatedly while stopped).
-  const timed = splits.filter((t) => t > 0);
-  const marks = timed.length > 1;
-  const best = Math.min(...timed), worst = Math.max(...timed);
   const n = w.laps.length;
 
   const add = (i, cls, cells) => {
@@ -314,11 +310,11 @@ function renderLaps(w, ol) {
   };
 
   ol.append(row('head', [span(''), span('', 'Round'), span('', 'Time'), span('', 'Total')]));
-  add(n, 'current', [roundInput(`R${n + 1}`, w.cur, (v) => { w.cur = v; }), span('ct'), span('cT')]);
+  // The round in progress looks like any other round; its times are filled in live by updateTimes.
+  add(n, 'current', [roundInput(`R${n + 1}`, w.cur, (v) => { w.cur = v; }), span('t ct'), span('T cT')]);
   for (let i = n - 1; i >= 0; i--) {
     const l = w.laps[i];
-    const cls = marks && splits[i] === best ? 'best' : marks && splits[i] === worst ? 'worst' : '';
-    add(i, cls, [
+    add(i, '', [
       roundInput(`R${i + 1}`, l.name, (v) => { l.name = v || undefined; }),
       span('t', fmt(splits[i])),
       span('T', fmt(l.total)),
@@ -482,16 +478,140 @@ function updateTimes(now) {
     if (live) live.textContent = fmt(now - +live.parentNode.dataset.start);
     if (n) setLengthBars(li, w, t);
   }
+  fillCompare(now);
 }
 
-// Grey bar behind each round name: that round's length relative to the longest one.
+// ---------- compare rounds across stopwatches ----------
+// Rows = rounds, columns = stopwatches (those with completed rounds), aligned by round number.
+// A row label shows the custom name when all its rounds share it; otherwise each cell shows its own.
+
+function compareData(now) {
+  const cols = watches.filter((w) => w.segs.length);
+  const count = Math.max(0, ...cols.map((w) => w.laps.length + 1));
+  const rows = [];
+  for (let i = 0; i < count; i++) {
+    const cells = new Map(), names = new Map();
+    for (const w of cols) {
+      const n = w.laps.length;
+      if (i > n) continue;
+      const end = i < n ? w.laps[i].total : elapsed(w, now); // i === n: round in progress
+      cells.set(w.id, end - (i ? w.laps[i - 1].total : 0));
+      const name = i < n ? w.laps[i].name : w.cur;
+      if (name) names.set(w.id, name);
+    }
+    const distinct = new Set([...names.values()].map((s) => s.toLowerCase()));
+    const shared = distinct.size === 1 && names.size === cells.size ? [...names.values()][0] : '';
+    rows.push({ label: shared ? `R${i + 1} · ${shared}` : `R${i + 1}`, cells, names: shared ? new Map() : names });
+  }
+  return { cols, rows };
+}
+
+// Table skeleton (columns, row labels) is rebuilt on changes; the cells are (re)filled by
+// fillCompare, which also runs every frame while something is running.
+function renderCompare() {
+  const box = $('#compare');
+  const now = Date.now();
+  const { cols, rows } = compareData(now);
+  box.hidden = cols.length < 2;
+  if (box.hidden) return;
+  const table = $('#cmpTable');
+  table.textContent = '';
+  const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls || '', textContent: text ?? '' });
+
+  const head = el('tr');
+  head.append(el('th', 'rl', 'Round'));
+  for (const w of cols) {
+    const th = el('th', 'col');
+    th.style.setProperty('--c', color(w));
+    th.append(el('span', 'num', w.num), ' ', el('span', 'cname', w.name));
+    th.title = w.name;
+    head.append(th);
+  }
+  table.append(el('thead'));
+  table.tHead.append(head);
+
+  const body = el('tbody');
+  rows.forEach((r, ri) => {
+    const tr = el('tr');
+    tr.append(el('th', 'rl', r.label));
+    for (const w of cols) {
+      const td = el('td');
+      td.style.setProperty('--c', color(w));
+      td.dataset.r = ri;
+      td.dataset.w = w.id;
+      tr.append(td);
+    }
+    body.append(tr);
+  });
+  const tot = el('tr', 'total');
+  tot.append(el('th', 'rl', 'Total'));
+  for (const w of cols) {
+    const td = el('td', 'tot');
+    td.dataset.total = w.id;
+    tot.append(td);
+  }
+  body.append(tot);
+  table.append(body);
+  fillCompare(now);
+}
+
+function fillCompare(now) {
+  const box = $('#compare');
+  if (box.hidden || !box.open) return;
+  const { rows } = compareData(now);
+  const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls || '', textContent: text ?? '' });
+  for (const td of $('#cmpTable').querySelectorAll('td[data-r]')) {
+    const r = rows[+td.dataset.r];
+    const v = r?.cells.get(td.dataset.w);
+    td.textContent = '';
+    td.className = '';
+    if (v === undefined) {
+      td.append(el('span', 'none', '–'));
+      continue;
+    }
+    const vals = [...r.cells.values()];
+    const timed = vals.filter((x) => x > 0);
+    const best = Math.min(...timed), worst = Math.max(...timed);
+    const marks = timed.length > 1;
+    td.style.setProperty('--w', `${(v / (Math.max(...vals) || 1)) * 100}%`);
+    td.classList.add('val');
+    if (marks && v === best) td.classList.add('best');
+    else if (marks && v === worst) td.classList.add('worst');
+    if (r.names.has(td.dataset.w)) td.append(el('span', 'rn', r.names.get(td.dataset.w)));
+    td.append(el('span', 'v', fmt(v)));
+    if (marks && v > best) td.append(el('span', 'diff', `+${fmt(v - best)}`));
+  }
+  for (const td of $('#cmpTable').querySelectorAll('td[data-total]')) {
+    const w = watches.find((x) => x.id === td.dataset.total);
+    if (w) td.textContent = fmt(elapsed(w, now));
+  }
+}
+
+function copyCompare() {
+  const now = Date.now();
+  const { cols, rows } = compareData(now);
+  const lines = [['Round', ...cols.map((w) => w.name)].join('\t')];
+  for (const r of rows) lines.push([r.label, ...cols.map((w) => (r.cells.has(w.id) ? fmt(r.cells.get(w.id)) : ''))].join('\t'));
+  lines.push(['Total', ...cols.map((w) => fmt(elapsed(w, now)))].join('\t'));
+  copyText(lines.join('\n'), 'Copied comparison');
+}
+
+// Per round (the one in progress included, live): grey length bar behind the name relative
+// to the longest round, and fastest/slowest colouring. Zero-length rounds (from pressing Round
+// repeatedly while stopped) don't count for fastest/slowest.
 function setLengthBars(li, w, t) {
   const n = w.laps.length;
   const splits = w.laps.map((l, i) => l.total - (i ? w.laps[i - 1].total : 0));
   splits.push(t - w.laps[n - 1].total); // round in progress
   const max = Math.max(...splits) || 1;
-  for (const r of li.querySelectorAll('.laps li[data-i]')) {
-    r.style.setProperty('--w', `${(splits[+r.dataset.i] / max) * 100}%`);
+  const timed = splits.filter((v) => v > 0);
+  const marks = timed.length > 1;
+  const best = Math.min(...timed), worst = Math.max(...timed);
+  for (const r of li.querySelectorAll('.laps li[data-i]:not(.sub)')) {
+    const v = splits[+r.dataset.i];
+    r.style.setProperty('--w', `${(v / max) * 100}%`);
+    r.classList.toggle('best', marks && v === best);
+    r.classList.toggle('worst', marks && v === worst && v !== best);
   }
 }
 
@@ -760,6 +880,13 @@ function tick() {
 $('#add').addEventListener('click', add);
 $('#stopAll').addEventListener('click', pauseAll);
 $('#copyAll').addEventListener('click', copyAll);
+$('#copyCmp').addEventListener('click', copyCompare);
+// Remember whether the comparison is open (per browser; purely a convenience).
+try { $('#compare').open = localStorage.getItem('stopwatches.compareOpen') === '1'; } catch {}
+$('#compare').addEventListener('toggle', () => {
+  if ($('#compare').open) fillCompare(Date.now());
+  try { localStorage.setItem('stopwatches.compareOpen', $('#compare').open ? '1' : '0'); } catch {}
+});
 $('#clear').addEventListener('click', clearTimeline);
 window.addEventListener('resize', () => drawRoll(rollNow()));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });

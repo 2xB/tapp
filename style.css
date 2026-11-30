@@ -55,6 +55,53 @@ main {
 
 #empty { text-align: center; color: var(--muted); margin-top: 3em; }
 
+.compare {
+  max-width: 640px;
+  margin: 8px auto 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0 12px;
+}
+.compare[hidden] { display: none; }
+.compare summary { cursor: pointer; font-weight: 600; padding: 12px 0; user-select: none; }
+.compare[open] summary { border-bottom: 1px solid var(--line); }
+.cmp-scroll { overflow-x: auto; margin: 0 -12px; padding: 0 12px; }
+#cmpTable {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#cmpTable th, #cmpTable td { padding: 5px 6px; text-align: right; white-space: nowrap; vertical-align: top; }
+#cmpTable .rl {
+  text-align: left;
+  font-weight: 400;
+  color: var(--muted);
+  position: sticky;
+  left: 0;
+  background: var(--panel);
+  max-width: 9em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#cmpTable thead th { font-size: 12px; font-weight: 600; color: var(--text); border-bottom: 1px solid var(--line); }
+#cmpTable thead th.col { max-width: 10em; overflow: hidden; text-overflow: ellipsis; }
+#cmpTable thead .num { display: inline-block; min-width: 16px; padding: 0 3px; border-radius: 3px; background: var(--c); color: #fff; font-size: 10px; text-align: center; }
+#cmpTable td.val {
+  /* bar in the stopwatch's colour: this time relative to the longest one in the row */
+  background: linear-gradient(to right, color-mix(in srgb, var(--c) 16%, transparent) 0 var(--w), transparent var(--w));
+  background-clip: content-box;
+}
+#cmpTable td .rn { display: block; font-size: 11px; color: var(--muted); max-width: 9em; overflow: hidden; text-overflow: ellipsis; margin-left: auto; }
+#cmpTable td .v { display: block; }
+#cmpTable td .diff { display: block; font-size: 11px; color: var(--muted); }
+#cmpTable td .none { color: var(--muted); }
+#cmpTable td.best .v { color: #3cc48a; font-weight: 600; }
+#cmpTable td.worst .v { color: #f06a6a; }
+#cmpTable tr.total th, #cmpTable tr.total td { border-top: 1px solid var(--line); font-weight: 600; }
+#copyCmp { margin: 10px 0 12px; }
+
 .note {
   display: flex;
   gap: 8px;
@@ -173,7 +220,6 @@ main {
 .laps li > :nth-child(n+3) { text-align: right; color: var(--text); }
 .laps li.head { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding-bottom: 2px; }
 .laps li.head > * { color: var(--muted); }
-.laps li.current > :nth-child(n+3) { color: var(--c); }
 
 /* ▸ toggle for rounds with stopped gaps, and their breakdown rows */
 .laps .exp {
@@ -217,7 +263,6 @@ main {
   padding-left: 4px;
 }
 .laps li.hl { background: color-mix(in srgb, var(--c) 12%, transparent); border-radius: 4px; }
-.current .rname::placeholder { color: var(--c); }
 @media (hover: hover) { .rname:hover { border-bottom-color: var(--muted); } }
 .rname:focus { outline: none; border-bottom: 1px solid var(--c); }
 
