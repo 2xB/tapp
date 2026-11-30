@@ -1304,6 +1304,35 @@ tick();
 if (state.tabs.some((t) => t.watches.length) && !DEMO) requestPersistence(false);
 onPress($('#storageNote .dismiss'), () => { noteDismissed = true; updateStorageNote(); });
 
+// ---------- updates ----------
+// An installed app on Android stays alive in the background and is resumed, not reloaded, so
+// it would never pick up a new version. Check for one whenever the app comes to the foreground,
+// and when a new version has taken over, reload once (deferred while a text field is being
+// edited). All data is in localStorage and running stopwatches are timestamps, so a reload
+// loses nothing.
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  const hadController = !!navigator.serviceWorker.controller; // false on the very first install
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) reg.update().catch(() => {});
+    });
+  }).catch(() => {});
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    reloading = true;
+    const go = () => {
+      try { sessionStorage.setItem('tapp.updated', '1'); } catch {}
+      location.reload();
+    };
+    const a = document.activeElement;
+    if (a?.tagName === 'INPUT') a.addEventListener('blur', go, { once: true });
+    else go();
+  });
+  try {
+    if (sessionStorage.getItem('tapp.updated')) {
+      sessionStorage.removeItem('tapp.updated');
+      setTimeout(() => toast('Updated to the latest version'), 300);
+    }
+  } catch {}
 }
