@@ -394,7 +394,7 @@ function setHover(h) {
   if (h?.id === hoverRound?.id && h?.i === hoverRound?.i) return;
   hoverRound = h;
   markHoverRow();
-  drawRoll(Date.now());
+  drawRoll(rollNow());
 }
 
 function wireRoundHover(w, ol) {
@@ -587,7 +587,7 @@ canvas.addEventListener('click', (e) => {
   if (hit.expanded) expandedGaps.delete(hit.key);
   else expandedGaps.add(hit.key);
   buzz(10);
-  drawRoll(Date.now());
+  drawRoll(rollNow());
 });
 
 canvas.addEventListener('pointermove', (e) => {
@@ -737,8 +737,15 @@ function drawRoll(now) {
 
 // ---------- loop ----------
 
+// The roll's right edge ("now"). It only advances while something runs or when a frame is
+// triggered by a change (start/stop/round/…); redraws for hover, gap toggles or resizing
+// reuse it, so the timeline doesn't creep while you're just looking at it.
+let rollTime = Date.now();
+const rollNow = () => (watches.some(isRunning) ? Date.now() : rollTime);
+
 function frame() {
   const now = Date.now();
+  rollTime = now;
   updateTimes(now);
   drawRoll(now);
   rafId = watches.some(isRunning) ? requestAnimationFrame(frame) : 0;
@@ -754,7 +761,7 @@ $('#add').addEventListener('click', add);
 $('#stopAll').addEventListener('click', pauseAll);
 $('#copyAll').addEventListener('click', copyAll);
 $('#clear').addEventListener('click', clearTimeline);
-window.addEventListener('resize', () => drawRoll(Date.now()));
+window.addEventListener('resize', () => drawRoll(rollNow()));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 window.addEventListener('storage', (e) => { if (e.key === KEY) { watches = load(); list.textContent = ''; commit(); } });
 document.addEventListener('keydown', (e) => {
