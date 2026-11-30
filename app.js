@@ -74,7 +74,25 @@ function updateStorageNote() {
 
 const isRunning = (w) => w.segs.length > 0 && w.segs[w.segs.length - 1][1] == null;
 const elapsed = (w, now) => w.segs.reduce((t, [a, b]) => t + ((b ?? now) - a), 0);
-const color = (w, l = 58) => `hsl(${w.hue} 70% ${l}%)`;
+// Stopwatch colours: matplotlib's default colour cycle (tab10), by stopwatch number.
+const TAB10 = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf'];
+const hexToHsl = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+  if (!d) return [0, 0, l * 100];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [Math.round(((h * 60) + 360) % 360), s * 100, l * 100];
+};
+const PALETTE = TAB10.map(hexToHsl);
+const pal = (w) => PALETTE[(w.num - 1) % PALETTE.length];
+// color(w) is the exact tab10 colour; color(w, l) gives a lighter/darker shade of it, with
+// l relative to a nominal 47 (so 28 = noticeably darker, 50 = a touch lighter).
+const color = (w, l) => {
+  const [h, s, L] = pal(w);
+  if (l == null) return TAB10[(w.num - 1) % TAB10.length];
+  return `hsl(${h} ${s.toFixed(1)}% ${Math.min(92, Math.max(8, L + l - 47)).toFixed(1)}%)`;
+};
 
 function fmt(ms) {
   const cs = Math.floor(ms / 10) % 100;
@@ -222,7 +240,7 @@ function renderList() {
       wireRoundHover(w, li.querySelector('.laps'));
     }
     li.style.setProperty('--c', color(w));
-    li.style.setProperty('--ink', `hsl(${w.hue} 80% 12%)`); // dark text on the filled button, readable for every hue
+    li.style.setProperty('--ink', `hsl(${pal(w)[0]} ${Math.min(60, pal(w)[1]).toFixed(0)}% 12%)`); // dark text on the filled button, readable for every colour
     li.querySelector('.num').textContent = w.num; // matches the number-key shortcut
     const run = isRunning(w);
     li.classList.toggle('running', run);
@@ -832,7 +850,7 @@ function drawRoll(now) {
   }
 
   // Labels: gap durations first (they matter most), then clock times where there's room.
-  ctx.font = '9px system-ui, sans-serif';
+  ctx.font = `10px ${css.getPropertyValue('--font')}`;
   ctx.textBaseline = 'top';
   const taken = [];
   const label = (text, cx, colour, clamp) => {
@@ -881,6 +899,41 @@ $('#add').addEventListener('click', add);
 $('#stopAll').addEventListener('click', pauseAll);
 $('#copyAll').addEventListener('click', copyAll);
 $('#copyCmp').addEventListener('click', copyCompare);
+
+// ---------- theme: system → light → dark ----------
+const THEME_KEY = 'stopwatches.theme';
+const THEMES = {
+  auto: { label: 'System', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>' },
+  light: { label: 'Light', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>' },
+  dark: { label: 'Dark', icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>' },
+};
+let theme = 'auto';
+try { theme = THEMES[localStorage.getItem(THEME_KEY)] ? localStorage.getItem(THEME_KEY) : 'auto'; } catch {}
+
+function applyTheme() {
+  const root = document.documentElement;
+  if (theme === 'auto') delete root.dataset.theme;
+  else root.dataset.theme = theme;
+  const btn = $('#theme');
+  const next = { auto: 'light', light: 'dark', dark: 'auto' }[theme];
+  btn.innerHTML = THEMES[theme].icon;
+  btn.title = `Theme: ${THEMES[theme].label} — click for ${THEMES[next].label}`;
+  btn.setAttribute('aria-label', btn.title);
+  // Browser/PWA chrome follows the paper colour.
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--bg').trim());
+  drawRoll(rollNow()); // the canvas reads its colours from CSS
+}
+
+$('#theme').addEventListener('click', () => {
+  theme = { auto: 'light', light: 'dark', dark: 'auto' }[theme];
+  try {
+    if (theme === 'auto') localStorage.removeItem(THEME_KEY);
+    else localStorage.setItem(THEME_KEY, theme);
+  } catch {}
+  applyTheme();
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+applyTheme();
 // Remember whether the comparison is open (per browser; purely a convenience).
 try { $('#compare').open = localStorage.getItem('stopwatches.compareOpen') === '1'; } catch {}
 $('#compare').addEventListener('toggle', () => {
