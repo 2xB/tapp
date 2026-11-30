@@ -4,7 +4,10 @@
 // Elapsed time = sum of segment lengths; running if last segment has no end.
 // A lap (round) stores its wall-clock time `at`, the elapsed `total` at that moment and an optional `name`.
 // `cur` is the optional name of the round currently in progress.
-const KEY = 'stopwatches.v1';
+// Tabs ("sets"): { tabs: [{ id, name, watches: [...] }], active: id }. `watches` (below) is always
+// the active tab's list; save() writes it back into the tab before storing.
+const KEY = 'stopwatches.v2';
+const KEY_V1 = 'stopwatches.v1'; // single-set data from before tabs; migrated into the first tab
 const $ = (s) => document.querySelector(s);
 const list = $('#list');
 const tpl = $('#item');
@@ -16,8 +19,29 @@ const ctx = canvas.getContext('2d');
 const params = new URLSearchParams(location.search);
 const DEMO = params.has('demo');
 
-let watches = DEMO ? demoData(Date.now()) : load();
+let state = DEMO ? demoState(Date.now()) : load();
+let watches = activeTab().watches;
 let rafId = 0;
+
+function activeTab() {
+  return state.tabs.find((t) => t.id === state.active) || state.tabs[0];
+}
+function newId() { return crypto.randomUUID?.() ?? String(Date.now() + Math.random()); }
+
+function demoState(n) {
+  const M = 60_000;
+  const race = [
+    { id: 'race1', num: 1, name: 'Mia', hue: 0, cur: '', segs: [[n - 3.2 * M, null]], laps: [{ at: n - 1.5 * M, total: 1.7 * M }] },
+    { id: 'race2', num: 2, name: 'Noah', hue: 0, cur: '', segs: [[n - 3.2 * M, n - 0.4 * M]], laps: [{ at: n - 1.6 * M, total: 1.6 * M }] },
+  ];
+  return {
+    tabs: [
+      { id: 'demoA', name: 'Training', watches: demoData(n) },
+      { id: 'demoB', name: 'Race day', watches: race },
+    ],
+    active: 'demoA',
+  };
+}
 
 function demoData(n) {
   const M = 60_000;
@@ -42,17 +66,28 @@ function demoData(n) {
   ];
 }
 
-function load() {
-  let ws = [];
-  try { ws = JSON.parse(localStorage.getItem(KEY)) || []; } catch {}
+function normalize(ws) {
   ws.forEach((w, i) => { w.laps ||= []; w.cur ||= ''; w.num ??= i + 1; }); // older data: number by position
-  ws.sort((a, b) => a.num - b.num);
-  return ws;
+  return ws.sort((a, b) => a.num - b.num);
+}
+
+function load() {
+  let st = null;
+  try { st = JSON.parse(localStorage.getItem(KEY)); } catch {}
+  if (!st || !Array.isArray(st.tabs) || !st.tabs.length) {
+    let ws = [];
+    try { ws = JSON.parse(localStorage.getItem(KEY_V1)) || []; } catch {}
+    st = { tabs: [{ id: newId(), name: 'Set 1', watches: ws }] };
+  }
+  st.tabs.forEach((t) => { t.watches = normalize(Array.isArray(t.watches) ? t.watches : []); t.name ||= 'Set'; });
+  if (!st.tabs.some((t) => t.id === st.active)) st.active = st.tabs[0].id;
+  return st;
 }
 function save() {
+  activeTab().watches = watches;
   if (DEMO) return; // demo data is never stored
   try {
-    localStorage.setItem(KEY, JSON.stringify(watches));
+    localStorage.setItem(KEY, JSON.stringify(state));
     saveFailed = false;
   } catch {
     // Private mode, blocked site data or a full quota: tell the user once.
@@ -250,7 +285,7 @@ function pauseAll() {
 function clearAll() {
   if (!watches.length) return toast('Nothing to clear');
   const n = watches.length;
-  if (!confirm(`Delete all ${n} stopwatch${n > 1 ? 'es' : ''} with their rounds?\n\nThis can't be undone — use “Download” first to keep a copy.`)) return;
+  if (!confirm(`Delete all ${n} stopwatch${n > 1 ? 'es' : ''} in “${activeTab().name}” with their rounds?\n\nThis can't be undone — use “Download” first to keep a copy.`)) return;
   watches = [];
   openRounds.clear();
   expandedGaps.clear();
@@ -263,11 +298,18 @@ function clearAll() {
 // Everything as one readable JSON file: clock times as ISO strings, durations both
 // formatted and in milliseconds. The raw stored data is included as well, so nothing is lost.
 function exportData(now) {
-  const iso = (t) => (t > 1e12 ? new Date(t).toISOString() : null); // null: history compacted by an old "Clear timeline"
+  save(); // make sure the active tab's list is in `state`
   return {
     app: 'Tapp',
     exportedAt: new Date(now).toISOString(),
-    stopwatches: watches.map((w) => {
+    sets: state.tabs.map((t) => ({ name: t.name, stopwatches: exportWatches(t.watches, now) })),
+    raw: { tabs: state.tabs.map(({ name, watches }) => ({ name, watches })) },
+  };
+}
+
+function exportWatches(ws, now) {
+  const iso = (t) => (t > 1e12 ? new Date(t).toISOString() : null); // null: history compacted by an old "Clear timeline"
+  return ws.map((w) => {
       const total = elapsed(w, now);
       const n = w.laps.length;
       const rounds = w.laps.map((l, i) => {
@@ -288,19 +330,31 @@ function exportData(now) {
         rounds,
         runs: w.segs.map(([a, b]) => ({ start: iso(a), end: b == null ? null : iso(b), durationMs: (b ?? now) - a })),
       };
-    }),
-    raw: watches,
-  };
+  });
 }
 
 // ---------- open a downloaded file ----------
-// Accepts files made by "Download" (uses their `raw` part). Everything is validated; ids are
-// regenerated, numbers kept when valid and unique. A stopwatch that was running when the file
-// was saved is restored as stopped at that moment (the file is a snapshot).
-function importData(obj) {
+// Accepts files made by "Download" (uses their `raw` part): current files hold several sets,
+// older ones a single list of stopwatches. Each set is added as a new tab, so opening never
+// overwrites anything. Everything is validated; ids are regenerated, numbers kept when valid and
+// unique. A stopwatch that was running when the file was saved is restored as stopped at that
+// moment (the file is a snapshot).
+function importTabs(obj, fallbackName) {
+  const savedAt = Date.parse(obj?.exportedAt) || Date.now();
+  const str = (x) => (typeof x === 'string' ? x.slice(0, 40) : '');
+  if (Array.isArray(obj?.raw?.tabs)) {
+    const tabs = obj.raw.tabs
+      .filter((t) => t && Array.isArray(t.watches))
+      .map((t) => ({ name: str(t.name) || fallbackName, watches: importData(t.watches, savedAt) }));
+    if (!tabs.length) throw new Error('no sets in file');
+    return tabs;
+  }
+  return [{ name: fallbackName, watches: importData(obj, savedAt) }];
+}
+
+function importData(obj, savedAt = Date.parse(obj?.exportedAt) || Date.now()) {
   const list = Array.isArray(obj?.raw) ? obj.raw : Array.isArray(obj) ? obj : null;
   if (!list) throw new Error('not a Tapp file');
-  const savedAt = Date.parse(obj?.exportedAt) || Date.now();
   const num = (x) => typeof x === 'number' && Number.isFinite(x);
   const str = (x) => (typeof x === 'string' ? x.slice(0, 60) : '');
   const out = [], used = new Set();
@@ -326,23 +380,22 @@ function importData(obj) {
 
 async function openFile(file) {
   if (!file) return;
-  let imported;
+  let tabs;
   try {
-    imported = importData(JSON.parse(await file.text()));
+    tabs = importTabs(JSON.parse(await file.text()), file.name.replace(/\.json$/i, '').slice(0, 40) || 'Opened');
   } catch {
     return toast('Couldn’t open: not a Tapp file');
   }
-  if (watches.length && !confirm(`Replace the current ${watches.length} stopwatch${watches.length > 1 ? 'es' : ''} with the ${imported.length} from “${file.name}”?`)) return;
-  watches = imported;
-  openRounds.clear();
-  expandedGaps.clear();
-  hoverRound = null;
-  commit();
-  toast(`Opened ${imported.length} stopwatch${imported.length === 1 ? '' : 'es'}`);
+  save();
+  const added = tabs.map((t) => ({ id: newId(), name: t.name, watches: t.watches }));
+  state.tabs.push(...added);
+  switchTab(added[0].id);
+  toast(`Opened ${added.length} set${added.length === 1 ? '' : 's'} as new tab${added.length === 1 ? '' : 's'}`);
 }
 
 function downloadData() {
-  if (!watches.length) return toast('Nothing to download yet');
+  save();
+  if (!state.tabs.some((t) => t.watches.length)) return toast('Nothing to download yet');
   const now = Date.now();
   const d = new Date(now);
   const p = (x) => String(x).padStart(2, '0');
@@ -359,7 +412,112 @@ function downloadData() {
 function commit() {
   save();
   renderList();
+  renderTabs();
   tick();
+}
+
+// ---------- tabs ----------
+
+const tabBar = $('#tabs');
+let lastSwitch = 0;
+
+function switchTab(id) {
+  save();
+  lastSwitch = performance.now();
+  state.active = id;
+  watches = activeTab().watches;
+  openRounds.clear();
+  expandedGaps.clear();
+  hoverRound = null;
+  list.textContent = ''; // rows belong to the previous tab
+  commit();
+  tabBar.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+function addTab() {
+  save();
+  const names = new Set(state.tabs.map((t) => t.name));
+  let k = state.tabs.length + 1;
+  while (names.has(`Set ${k}`)) k++;
+  const t = { id: newId(), name: `Set ${k}`, watches: [] };
+  state.tabs.push(t);
+  switchTab(t.id);
+}
+
+function deleteTab(id) {
+  const t = state.tabs.find((x) => x.id === id);
+  if (!t || state.tabs.length < 2) return;
+  const n = t.watches.length;
+  if (n && !confirm(`Delete the set “${t.name}” with its ${n} stopwatch${n > 1 ? 'es' : ''}?\n\nThis can't be undone — use “Download” first to keep a copy.`)) return;
+  const i = state.tabs.indexOf(t);
+  state.tabs.splice(i, 1);
+  // Point `watches` at the neighbour before switching, so nothing is saved into the wrong tab.
+  const next = state.tabs[Math.max(0, i - 1)];
+  state.active = next.id;
+  watches = next.watches;
+  switchTab(next.id);
+}
+
+function renameTab(el, t) {
+  const input = Object.assign(document.createElement('input'), {
+    className: 'tname-edit', value: t.name, maxLength: 40, spellcheck: false,
+  });
+  input.setAttribute('aria-label', 'Set name');
+  const label = el.querySelector('.tlabel');
+  label.replaceWith(input);
+  setTimeout(() => { input.focus(); input.select(); });
+  let done = false;
+  const finish = (keep) => {
+    if (done) return;
+    done = true;
+    if (keep) t.name = input.value.trim().slice(0, 40) || t.name;
+    save();
+    input.blur();
+    renderTabs(true);
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') finish(true);
+    if (e.key === 'Escape') finish(false);
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+
+// Tab strip: tap a tab to switch to it (on press, like all buttons); tap the active tab again
+// to rename it. A small play mark shows tabs with running stopwatches.
+function renderTabs(force = false) {
+  if (!force && tabBar.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+  tabBar.textContent = '';
+  for (const t of state.tabs) {
+    const active = t.id === state.active;
+    const tab = document.createElement('div');
+    tab.className = 'tab' + (active ? ' active' : '');
+    const label = document.createElement('button');
+    label.className = 'tlabel';
+    label.setAttribute('role', 'tab');
+    label.setAttribute('aria-selected', active);
+    label.title = active ? 'Rename this set' : `Switch to “${t.name}”`;
+    if (t.watches.some(isRunning)) label.append(Object.assign(document.createElement('span'), { className: 'ico play', title: 'Running' }));
+    label.append(t.name);
+    if (active) {
+      // Rename on release (it opens a text field), switching tabs is on press.
+      // Ignore the click that ends the very press which switched to this tab.
+      label.addEventListener('click', () => { if (performance.now() - lastSwitch > 700) renameTab(tab, t); });
+    } else {
+      onPress(label, () => switchTab(t.id));
+    }
+    tab.append(label);
+    if (active && state.tabs.length > 1) {
+      const close = Object.assign(document.createElement('button'), { className: 'tclose', textContent: '✕', title: `Delete set “${t.name}”` });
+      close.setAttribute('aria-label', close.title);
+      onPress(close, () => deleteTab(t.id));
+      tab.append(close);
+    }
+    tabBar.append(tab);
+  }
+  const plus = Object.assign(document.createElement('button'), { className: 'tadd', textContent: '+', title: 'New set of stopwatches' });
+  plus.setAttribute('aria-label', plus.title);
+  onPress(plus, addTab);
+  tabBar.append(plus);
 }
 
 // ---------- list ----------
@@ -1116,7 +1274,13 @@ document.addEventListener('drop', (e) => {
 });
 window.addEventListener('resize', () => drawRoll(rollNow()));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
-window.addEventListener('storage', (e) => { if (e.key === KEY && !DEMO) { watches = load(); list.textContent = ''; commit(); } });
+window.addEventListener('storage', (e) => {
+  if (e.key !== KEY || DEMO) return;
+  state = load();
+  watches = activeTab().watches;
+  list.textContent = '';
+  commit();
+});
 document.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'c') { copyAll(); return; }
@@ -1135,8 +1299,9 @@ document.addEventListener('keydown', (e) => {
 
 if (DEMO) openRounds.add('demo2:2'); // show a round breakdown in the demo
 renderList();
+renderTabs();
 tick();
-if (watches.length && !DEMO) requestPersistence(false);
+if (state.tabs.some((t) => t.watches.length) && !DEMO) requestPersistence(false);
 onPress($('#storageNote .dismiss'), () => { noteDismissed = true; updateStorageNote(); });
 
 if ('serviceWorker' in navigator) {

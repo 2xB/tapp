@@ -23,15 +23,18 @@ It's plain HTML, CSS and JavaScript: no frameworks, no build step and no depende
 ## Features
 
 - **Concurrent stopwatches**, each with its own number, editable name and colour (matplotlib's tab10 cycle).
+- **Tabs for separate sets of stopwatches**, for example per session or group. Stopwatches keep running in background tabs, which are marked with ▶. Tap the active tab to rename it.
 - **Rounds**: split at any time, including while stopped. Each round has a time, a running total and an optional name. The fastest and slowest rounds are highlighted.
 - **Gap breakdown**: rounds that include a stop can be expanded to list their running and paused stretches.
 - **Piano-roll timeline**: one track per stopwatch with round ticks. Long idle stretches collapse; tap one to expand it. Hovering a round highlights it on its track.
 - **Compare rounds** across stopwatches, with bars, the fastest and slowest per round, and how far each time is behind the fastest.
-- **Copy** timings as tab-separated text, ready to paste into a spreadsheet. **Download** everything as JSON and **Open** it again later.
+- **Copy** timings as tab-separated text, ready to paste into a spreadsheet. **Download** all sets as JSON and **Open** them again later as new tabs.
 - **Works offline and installs as an app** (PWA). Data stays in your browser.
 - Light and dark themes (or follow the system), and big tap targets on phones.
 
 ### Keyboard
+
+Shortcuts apply to the active tab.
 
 | Key | Action |
 | --- | --- |
@@ -67,9 +70,9 @@ the old offline cache until their next network check.
 ## Data
 
 Everything is stored in the browser's `localStorage` on your device. The app asks the browser to
-keep the data permanently, and shows a note if the browser declines. Use **Download** for a backup
-(`tapp-YYYY-MM-DD-HHMM.json`) and **Open** (or drag the file onto the window) to restore it. A stopwatch that was running when
-the file was saved comes back stopped at the moment of saving.
+keep the data permanently, and shows a note if the browser declines. Use **Download** for a backup of all sets
+(`tapp-YYYY-MM-DD-HHMM.json`). **Open** (or drag the file onto the window) adds the sets in the
+file as new tabs, so it never overwrites anything. A stopwatch that was running when the file was saved comes back stopped at the moment of saving.
 
 ## Screenshots
 

@@ -39,8 +39,8 @@ if (!browser) {
 
 const page = (rel) => pathToFileURL(path.join(root, rel)).href;
 const shots = [
-  { file: 'desktop-light.png', url: page('index.html') + '?demo&theme=light', size: '1000,1380' },
-  { file: 'desktop-dark.png', url: page('index.html') + '?demo&theme=dark', size: '1000,1380' },
+  { file: 'desktop-light.png', url: page('index.html') + '?demo&theme=light', size: '1000,1440' },
+  { file: 'desktop-dark.png', url: page('index.html') + '?demo&theme=dark', size: '1000,1440' },
   { file: 'phone.png', url: page('tools/phone.html'), size: '820,868' },
 ];
 
