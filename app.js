@@ -219,6 +219,7 @@ function renderList() {
       li.querySelector('.copy').addEventListener('click', () => copyWatch(w));
       li.querySelector('.reset').addEventListener('click', () => reset(w));
       li.querySelector('.del').addEventListener('click', () => remove(w));
+      wireRoundHover(w, li.querySelector('.laps'));
     }
     li.style.setProperty('--c', color(w));
     li.style.setProperty('--ink', `hsl(${w.hue} 80% 12%)`); // dark text on the filled button, readable for every hue
@@ -270,10 +271,16 @@ function row(cls, cells) {
 
 // Rounds, newest first: name, round time, total time after that round.
 // The round in progress is shown live on top (its times are filled in by updateTimes).
+// Rounds during which the stopwatch was stopped and resumed get a ▸ toggle that lists the
+// running stretches and the stopped gaps between them.
+const openRounds = new Set(); // `${id}:${i}` of expanded rounds
+
 function renderLaps(w, ol) {
-  if (ol.contains(document.activeElement)) return; // don't yank a round name being edited
+  // Don't yank a round name that is being edited.
+  if (document.activeElement?.matches('input') && ol.contains(document.activeElement)) return;
   ol.textContent = '';
   if (!w.laps.length) return;
+  const now = Date.now();
   const splits = w.laps.map((l, i) => l.total - (i ? w.laps[i - 1].total : 0));
   // Fastest/slowest only among rounds with real time in them (zero-length ones come from
   // pressing Round repeatedly while stopped).
@@ -281,19 +288,125 @@ function renderLaps(w, ol) {
   const marks = timed.length > 1;
   const best = Math.min(...timed), worst = Math.max(...timed);
   const n = w.laps.length;
-  ol.append(
-    row('head', [span('', 'Round'), span('', 'Time'), span('', 'Total')]),
-    row('current', [roundInput(`R${n + 1}`, w.cur, (v) => { w.cur = v; }), span('ct'), span('cT')]),
-  );
+
+  const add = (i, cls, cells) => {
+    const pieces = roundPieces(w, i, now);
+    const key = `${w.id}:${i}`;
+    let toggle = span('');
+    if (pieces && pieces.length > 1) {
+      const isOpen = openRounds.has(key);
+      toggle = Object.assign(document.createElement('button'), {
+        className: 'exp',
+        textContent: isOpen ? '▾' : '▸',
+        title: isOpen ? 'Hide gaps' : 'Show gaps',
+      });
+      toggle.setAttribute('aria-expanded', isOpen);
+      toggle.addEventListener('click', () => {
+        isOpen ? openRounds.delete(key) : openRounds.add(key);
+        renderLaps(w, ol);
+        updateTimes(Date.now());
+      });
+    }
+    const r = row(cls, [toggle, ...cells]);
+    r.dataset.i = i;
+    ol.append(r);
+    if (toggle.className === 'exp' && openRounds.has(key)) ol.append(...pieceRows(w, i, pieces));
+  };
+
+  ol.append(row('head', [span(''), span('', 'Round'), span('', 'Time'), span('', 'Total')]));
+  add(n, 'current', [roundInput(`R${n + 1}`, w.cur, (v) => { w.cur = v; }), span('ct'), span('cT')]);
   for (let i = n - 1; i >= 0; i--) {
     const l = w.laps[i];
     const cls = marks && splits[i] === best ? 'best' : marks && splits[i] === worst ? 'worst' : '';
-    ol.append(row(cls, [
+    add(i, cls, [
       roundInput(`R${i + 1}`, l.name, (v) => { l.name = v || undefined; }),
       span('t', fmt(splits[i])),
       span('T', fmt(l.total)),
-    ]));
+    ]);
   }
+  if (hoverRound?.id === w.id) markHoverRow();
+}
+
+// Running stretches of round i, clipped to the round's wall-clock span: [[start, end, live]].
+function roundPieces(w, i, now) {
+  const sp = roundSpan(w, i, now);
+  if (!sp) return null;
+  const [t1, t2] = sp;
+  const pieces = [];
+  for (const [a, b] of w.segs) {
+    if (a < 1e12) continue;
+    const s = Math.max(a, t1), e = Math.min(b ?? now, t2);
+    if (e > s) pieces.push([s, e, b == null && i === w.laps.length]);
+  }
+  return pieces;
+}
+
+const clock = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+// "<icon> 11:06:38 – 11:09:38": same typography for running and stopped rows, so times line up.
+function pieceLabel(kind, text) {
+  const label = span('sub-label');
+  label.append(span(`ico ${kind}`), `${text} (${kind === 'play' ? 'running' : 'paused'})`);
+  return label;
+}
+
+// Breakdown rows (newest first, like the rounds): running stretches and stopped gaps.
+function pieceRows(w, i, pieces) {
+  const out = [];
+  pieces.forEach(([s, e, live], k) => {
+    if (k) {
+      const g1 = pieces[k - 1][1];
+      out.push(row('sub gap', [span(''), pieceLabel('pause', `${clock(g1)} – ${clock(s)}`), span('t', fmt(s - g1)), span('')]));
+    }
+    const r = row('sub run' + (live ? ' live' : ''), [
+      span(''),
+      pieceLabel('play', `${clock(s)} – ${live ? 'now' : clock(e)}`),
+      span('t', fmt(e - s)),
+      span(''),
+    ]);
+    r.dataset.start = s;
+    out.push(r);
+  });
+  for (const r of out) r.dataset.i = i; // hovering a breakdown row highlights its round
+  return out.reverse();
+}
+
+// ---------- round hover → piano-roll highlight ----------
+
+let hoverRound = null; // { id, i } — i === laps.length means the round in progress
+
+// Wall-clock span of round i (from the previous round's end to this one's), or null if unknown.
+function roundSpan(w, i, now) {
+  const n = w.laps.length;
+  const t1 = i ? w.laps[i - 1].at : w.segs.find(([a]) => a > 1e12)?.[0];
+  const t2 = i < n ? w.laps[i].at : isRunning(w) ? now : w.segs.at(-1)?.[1];
+  if (!(t1 > 1e12 && t2 > 1e12)) return null; // compacted by "Clear timeline"
+  return [t1, Math.max(t1, t2)];
+}
+
+function markHoverRow() {
+  for (const el of list.querySelectorAll('.laps li.hl')) el.classList.remove('hl');
+  if (!hoverRound) return;
+  list.querySelector(`[data-id="${hoverRound.id}"] .laps li[data-i="${hoverRound.i}"]`)?.classList.add('hl');
+}
+
+function setHover(h) {
+  if (h?.id === hoverRound?.id && h?.i === hoverRound?.i) return;
+  hoverRound = h;
+  markHoverRow();
+  drawRoll(Date.now());
+}
+
+function wireRoundHover(w, ol) {
+  const at = (e) => {
+    const r = e.target.closest?.('li[data-i]');
+    return r && ol.contains(r) ? { id: w.id, i: +r.dataset.i } : null;
+  };
+  ol.addEventListener('pointerover', (e) => setHover(at(e)));
+  // On touch there is no hover: a tapped (focused) round name keeps its highlight.
+  ol.addEventListener('pointerleave', () => { if (!ol.contains(document.activeElement)) setHover(null); });
+  ol.addEventListener('focusin', (e) => setHover(at(e)));
+  ol.addEventListener('focusout', (e) => { if (!ol.contains(e.relatedTarget) && !ol.matches(':hover')) setHover(null); });
 }
 
 // ---------- copy ----------
@@ -365,6 +478,20 @@ function updateTimes(now) {
     li.querySelector('.round').textContent = n ? `${roundName(w, n)}  ${cur}` : '';
     const ct = li.querySelector('.laps .ct');
     if (ct) { ct.textContent = cur; li.querySelector('.laps .cT').textContent = fmt(t); }
+    const live = li.querySelector('.laps .sub.live .t');
+    if (live) live.textContent = fmt(now - +live.parentNode.dataset.start);
+    if (n) setLengthBars(li, w, t);
+  }
+}
+
+// Grey bar behind each round name: that round's length relative to the longest one.
+function setLengthBars(li, w, t) {
+  const n = w.laps.length;
+  const splits = w.laps.map((l, i) => l.total - (i ? w.laps[i - 1].total : 0));
+  splits.push(t - w.laps[n - 1].total); // round in progress
+  const max = Math.max(...splits) || 1;
+  for (const r of li.querySelectorAll('.laps li[data-i]')) {
+    r.style.setProperty('--w', `${(splits[+r.dataset.i] / max) * 100}%`);
   }
 }
 
@@ -531,6 +658,33 @@ function drawRoll(now) {
       ctx.fillRect(tx, y, 1, ROW);
     }
   });
+
+  // Hovered round: highlighted only on that stopwatch's own track — a light band over the
+  // round's span with its bars darkened inside it, and edge ticks at round start / end.
+  const hw = hoverRound && watches.find((w) => w.id === hoverRound.id);
+  const hs = hw && roundSpan(hw, hoverRound.i, now);
+  if (hs) {
+    const y = watches.indexOf(hw) * (ROW + GAP);
+    const x1 = x(hs[0]), x2 = Math.max(x(hs[1]), x1 + 1);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x1, y, x2 - x1, ROW);
+    ctx.clip();
+    ctx.fillStyle = color(hw, 50);
+    ctx.globalAlpha = 0.3;
+    ctx.fillRect(x1, y, x2 - x1, ROW);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = color(hw, 38);
+    for (const [a, b] of hw.segs) {
+      if (a < 1e12) continue;
+      const bx = x(a);
+      ctx.fillRect(bx, y, Math.max(x(b ?? now) - bx, 1.5), ROW);
+    }
+    ctx.fillStyle = color(hw, 28);
+    ctx.fillRect(x1, y, 1, ROW);
+    ctx.fillRect(x2 - 1, y, 1, ROW);
+    ctx.restore();
+  }
 
   // Collapsed gaps: blank band with a "||" break mark
   rollHits = [];

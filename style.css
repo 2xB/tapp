@@ -4,6 +4,7 @@
   --line: #2c3039;
   --text: #e6e8ec;
   --muted: #8a909c;
+  --bar: rgba(255, 255, 255, .09);
   --accent: #4f8cff;
   color-scheme: dark;
 }
@@ -14,6 +15,7 @@
     --line: #dde0e5;
     --text: #1b1d22;
     --muted: #6b717d;
+    --bar: rgba(0, 0, 0, .07);
     --accent: #2563eb;
     color-scheme: light;
   }
@@ -163,15 +165,37 @@ main {
 .laps:empty { display: none; }
 .laps li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 6em 6em;
+  grid-template-columns: 1.6em minmax(0, 1fr) 6em 6em;
   column-gap: 8px;
   align-items: center;
   padding: 1px 0;
 }
-.laps li > :nth-child(n+2) { text-align: right; color: var(--text); }
+.laps li > :nth-child(n+3) { text-align: right; color: var(--text); }
 .laps li.head { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding-bottom: 2px; }
 .laps li.head > * { color: var(--muted); }
-.laps li.current > :nth-child(n+2) { color: var(--c); }
+.laps li.current > :nth-child(n+3) { color: var(--c); }
+
+/* ▸ toggle for rounds with stopped gaps, and their breakdown rows */
+.laps .exp {
+  min-height: 0;
+  min-width: 0;
+  width: 1.5em;
+  height: 1.5em;
+  padding: 0;
+  border: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+}
+@media (pointer: coarse) { .laps .exp { width: 2em; height: 2em; min-height: 0; min-width: 0; } }
+/* Font size on the cells, not the row: the grid columns are in em and must match the rounds'. */
+.laps li.sub > * { color: var(--muted); font-size: 12px; }
+.laps li.sub .sub-label { padding-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.laps li.sub .sub-label { display: flex; align-items: center; }
+/* Equal-size CSS icons (font glyphs for ▶ / ⏸ differ in size and style between platforms). */
+.ico { flex: none; width: 8px; height: 9px; margin-right: 7px; background: currentColor; }
+.ico.play { clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.ico.pause { clip-path: polygon(0 0, 35% 0, 35% 100%, 0 100%, 0 0, 65% 0, 100% 0, 100% 100%, 65% 100%, 65% 0); }
 .laps li.best .t { color: #3cc48a; }
 .laps li.worst .t { color: #f06a6a; }
 
@@ -186,6 +210,13 @@ main {
   padding: 2px 0;
 }
 .rname::placeholder { color: var(--muted); }
+/* Relative round length (--w set from JS) as a light grey bar behind the name. */
+.laps li[data-i] .rname {
+  background: linear-gradient(to right, var(--bar) 0 var(--w, 0%), transparent var(--w, 0%));
+  border-radius: 3px;
+  padding-left: 4px;
+}
+.laps li.hl { background: color-mix(in srgb, var(--c) 12%, transparent); border-radius: 4px; }
 .current .rname::placeholder { color: var(--c); }
 @media (hover: hover) { .rname:hover { border-bottom-color: var(--muted); } }
 .rname:focus { outline: none; border-bottom: 1px solid var(--c); }
