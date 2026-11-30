@@ -425,6 +425,7 @@ function commit() {
 // accident; Escape and tapping outside the dialog also cancel.
 const dlg = $('#dlg');
 let dlgResolve = null;
+let dlgPressed = null; // where the current press inside the open dialog started
 
 function ask(title, message, okLabel = 'OK') {
   if (dlgResolve) dlgResolve(false); // only one at a time
@@ -433,6 +434,7 @@ function ask(title, message, okLabel = 'OK') {
   $('#dlgOk').textContent = okLabel;
   return new Promise((resolve) => {
     dlgResolve = resolve;
+    dlgPressed = null;
     dlg.showModal();
     $('#dlgCancel').focus();
   });
@@ -447,10 +449,16 @@ function closeDialog(ok) {
 
 // Dialog buttons act on release like regular buttons (unlike the rest of the app, which acts on
 // press): a decision should be possible to abort by sliding the finger off the button.
-$('#dlgOk').addEventListener('click', () => closeDialog(true));
-$('#dlgCancel').addEventListener('click', () => closeDialog(false));
+// The dialog opens on the *press* of e.g. "Clear all"; on touch screens the release of that same
+// tap is then delivered as a click to whatever is under the finger now (backdrop or even the
+// confirm button). So a pointer click only counts if the press also started there after the
+// dialog opened. Keyboard activation (Enter/Space, e.detail === 0) always counts.
+dlg.addEventListener('pointerdown', (e) => { dlgPressed = e.target; }, true);
+const pressedOn = (e, el) => e.detail === 0 || (dlgPressed && el.contains(dlgPressed));
+$('#dlgOk').addEventListener('click', (e) => { if (pressedOn(e, $('#dlgOk'))) closeDialog(true); });
+$('#dlgCancel').addEventListener('click', (e) => { if (pressedOn(e, $('#dlgCancel'))) closeDialog(false); });
 dlg.addEventListener('cancel', (e) => { e.preventDefault(); closeDialog(false); }); // Escape
-dlg.addEventListener('click', (e) => { if (e.target === dlg) closeDialog(false); }); // backdrop
+dlg.addEventListener('click', (e) => { if (e.target === dlg && dlgPressed === dlg) closeDialog(false); }); // backdrop
 
 // ---------- tabs ----------
 
