@@ -373,6 +373,7 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 
 footer {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   justify-content: center;
   padding: 10px calc(12px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
@@ -404,9 +405,10 @@ footer {
   .sw .lap:disabled { border-color: var(--line); color: var(--muted); }
   .sw.running .toggle { border-width: 2px; }
   .time { font-size: 30px; }
-  /* 2×2 action buttons with the theme toggle as a narrow column on the right */
-  footer { display: grid; grid-template-columns: 1fr 1fr 48px; }
-  footer button { min-height: 48px; padding: 0 8px; }
-  #theme { grid-column: 3; grid-row: 1 / span 2; width: auto; height: auto; }
+  /* Two rows of three actions, theme toggle as a narrow column on the right */
+  footer { display: grid; grid-template-columns: 1.3fr 1fr 1fr 44px; gap: 6px; }
+  footer button { white-space: nowrap; }
+  footer button { min-height: 48px; padding: 0 4px; font-size: 14px; }
+  #theme { grid-column: 4; grid-row: 1 / span 2; width: auto; height: auto; }
   #toast { bottom: calc(132px + env(safe-area-inset-bottom)); }
 }

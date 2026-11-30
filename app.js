@@ -185,18 +185,114 @@ function pauseAll() {
   commit();
 }
 
-function clearTimeline() {
-  // Keep every total, but compact history into a [0, total] segment that has
-  // no wall-clock position (so it isn't drawn) and restart the roll from now.
-  const now = Date.now();
-  watches.forEach((w) => {
-    const run = isRunning(w);
-    const t = elapsed(w, now);
-    w.segs = t ? [[0, t]] : [];
-    if (run) w.segs.push([now, null]);
-    w.laps.forEach((l) => { l.at = 0; }); // keep rounds, drop their roll position
-  });
+// Delete every stopwatch (after confirming; suggests downloading first).
+function clearAll() {
+  if (!watches.length) return toast('Nothing to clear');
+  const n = watches.length;
+  if (!confirm(`Delete all ${n} stopwatch${n > 1 ? 'es' : ''} with their rounds?\n\nThis can't be undone — use “Download” first to keep a copy.`)) return;
+  watches = [];
+  openRounds.clear();
+  expandedGaps.clear();
+  hoverRound = null;
   commit();
+  toast('Cleared');
+}
+
+// ---------- download ----------
+// Everything as one readable JSON file: clock times as ISO strings, durations both
+// formatted and in milliseconds. The raw stored data is included as well, so nothing is lost.
+function exportData(now) {
+  const iso = (t) => (t > 1e12 ? new Date(t).toISOString() : null); // null: history compacted by an old "Clear timeline"
+  return {
+    app: 'Stopwatches',
+    exportedAt: new Date(now).toISOString(),
+    stopwatches: watches.map((w) => {
+      const total = elapsed(w, now);
+      const n = w.laps.length;
+      const rounds = w.laps.map((l, i) => {
+        const ms = l.total - (i ? w.laps[i - 1].total : 0);
+        return { round: i + 1, name: roundName(w, i), time: fmt(ms), timeMs: ms, total: fmt(l.total), totalMs: l.total, endedAt: iso(l.at) };
+      });
+      if (w.segs.length) {
+        const ms = total - (n ? w.laps[n - 1].total : 0);
+        rounds.push({ round: n + 1, name: roundName(w, n), time: fmt(ms), timeMs: ms, total: fmt(total), totalMs: total, endedAt: null, inProgress: true });
+      }
+      return {
+        number: w.num,
+        name: w.name,
+        color: color(w),
+        running: isRunning(w),
+        total: fmt(total),
+        totalMs: total,
+        rounds,
+        runs: w.segs.map(([a, b]) => ({ start: iso(a), end: b == null ? null : iso(b), durationMs: (b ?? now) - a })),
+      };
+    }),
+    raw: watches,
+  };
+}
+
+// ---------- open a downloaded file ----------
+// Accepts files made by "Download" (uses their `raw` part). Everything is validated; ids are
+// regenerated, numbers kept when valid and unique. A stopwatch that was running when the file
+// was saved is restored as stopped at that moment (the file is a snapshot).
+function importData(obj) {
+  const list = Array.isArray(obj?.raw) ? obj.raw : Array.isArray(obj) ? obj : null;
+  if (!list) throw new Error('not a Stopwatches file');
+  const savedAt = Date.parse(obj?.exportedAt) || Date.now();
+  const num = (x) => typeof x === 'number' && Number.isFinite(x);
+  const str = (x) => (typeof x === 'string' ? x.slice(0, 60) : '');
+  const out = [], used = new Set();
+  for (const r of list) {
+    if (!r || !Array.isArray(r.segs)) continue;
+    const segs = r.segs
+      .filter((s) => Array.isArray(s) && num(s[0]) && (s[1] == null || num(s[1])))
+      .map(([a, b]) => [a, b ?? Math.max(a, savedAt)]);
+    const laps = (Array.isArray(r.laps) ? r.laps : [])
+      .filter((l) => l && num(l.total))
+      .map((l) => ({ at: num(l.at) ? l.at : 0, total: l.total, name: str(l.name) || undefined }));
+    const n = Number.isInteger(r.num) && r.num > 0 && !used.has(r.num) ? r.num : null;
+    if (n) used.add(n);
+    out.push({ id: crypto.randomUUID?.() ?? String(Math.random()), num: n, name: str(r.name), hue: 0, segs, laps, cur: str(r.cur) });
+  }
+  if (!out.length && list.length) throw new Error('no valid stopwatches in file');
+  for (const w of out) {
+    if (w.num == null) { let k = 1; while (used.has(k)) k++; w.num = k; used.add(k); }
+    w.name ||= `Stopwatch ${w.num}`;
+  }
+  return out.sort((a, b) => a.num - b.num);
+}
+
+async function openFile(file) {
+  if (!file) return;
+  let imported;
+  try {
+    imported = importData(JSON.parse(await file.text()));
+  } catch {
+    return toast('Couldn’t open: not a Stopwatches file');
+  }
+  if (watches.length && !confirm(`Replace the current ${watches.length} stopwatch${watches.length > 1 ? 'es' : ''} with the ${imported.length} from “${file.name}”?`)) return;
+  watches = imported;
+  openRounds.clear();
+  expandedGaps.clear();
+  hoverRound = null;
+  commit();
+  toast(`Opened ${imported.length} stopwatch${imported.length === 1 ? '' : 'es'}`);
+}
+
+function downloadData() {
+  if (!watches.length) return toast('Nothing to download yet');
+  const now = Date.now();
+  const d = new Date(now);
+  const p = (x) => String(x).padStart(2, '0');
+  const name = `stopwatches-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.json`;
+  const blob = new Blob([JSON.stringify(exportData(now), null, 2)], { type: 'application/json' });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  toast('Downloaded');
 }
 
 function commit() {
@@ -394,7 +490,7 @@ function roundSpan(w, i, now) {
   const n = w.laps.length;
   const t1 = i ? w.laps[i - 1].at : w.segs.find(([a]) => a > 1e12)?.[0];
   const t2 = i < n ? w.laps[i].at : isRunning(w) ? now : w.segs.at(-1)?.[1];
-  if (!(t1 > 1e12 && t2 > 1e12)) return null; // compacted by "Clear timeline"
+  if (!(t1 > 1e12 && t2 > 1e12)) return null; // history compacted by an older "Clear timeline"
   return [t1, Math.max(t1, t2)];
 }
 
@@ -940,7 +1036,21 @@ $('#compare').addEventListener('toggle', () => {
   if ($('#compare').open) fillCompare(Date.now());
   try { localStorage.setItem('stopwatches.compareOpen', $('#compare').open ? '1' : '0'); } catch {}
 });
-$('#clear').addEventListener('click', clearTimeline);
+$('#clear').addEventListener('click', clearAll);
+$('#download').addEventListener('click', downloadData);
+$('#open').addEventListener('click', () => $('#file').click());
+$('#file').addEventListener('change', (e) => {
+  openFile(e.target.files[0]);
+  e.target.value = ''; // allow opening the same file again
+});
+// Drag & drop a downloaded file anywhere onto the window.
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+document.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+document.addEventListener('drop', (e) => {
+  if (!hasFiles(e)) return;
+  e.preventDefault();
+  openFile(e.dataTransfer.files[0]);
+});
 window.addEventListener('resize', () => drawRoll(rollNow()));
 document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
 window.addEventListener('storage', (e) => { if (e.key === KEY) { watches = load(); list.textContent = ''; commit(); } });
