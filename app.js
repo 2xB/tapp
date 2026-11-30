@@ -132,10 +132,16 @@ function toggle(w) {
   commit();
 }
 
+// A round can be closed any time once the stopwatch has been started, also repeatedly while
+// stopped (those rounds are simply 0:00.00 long).
+const canLap = (w) => w.segs.length > 0;
+
 function lap(w) {
-  if (!isRunning(w)) return;
+  if (!canLap(w)) return;
   const now = Date.now();
-  w.laps.push({ at: now, total: elapsed(w, now), name: w.cur || undefined });
+  // When stopped, the round ends where the stopwatch stopped (that's where its tick goes on the roll).
+  const at = isRunning(w) ? now : w.segs.at(-1)[1];
+  w.laps.push({ at, total: elapsed(w, now), name: w.cur || undefined });
   w.cur = '';
   buzz(15);
   commit();
@@ -220,7 +226,7 @@ function renderList() {
     const run = isRunning(w);
     li.classList.toggle('running', run);
     li.querySelector('.toggle').textContent = run ? 'Stop' : (w.segs.length ? 'Resume' : 'Start');
-    li.querySelector('.lap').disabled = !run;
+    li.querySelector('.lap').disabled = !canLap(w);
     li.querySelector('.copy').disabled = !w.segs.length;
     renderLaps(w, li.querySelector('.laps'));
     if (list.children[i] !== li) list.insertBefore(li, list.children[i] ?? null);
@@ -269,8 +275,11 @@ function renderLaps(w, ol) {
   ol.textContent = '';
   if (!w.laps.length) return;
   const splits = w.laps.map((l, i) => l.total - (i ? w.laps[i - 1].total : 0));
-  const marks = splits.length > 1;
-  const best = Math.min(...splits), worst = Math.max(...splits);
+  // Fastest/slowest only among rounds with real time in them (zero-length ones come from
+  // pressing Round repeatedly while stopped).
+  const timed = splits.filter((t) => t > 0);
+  const marks = timed.length > 1;
+  const best = Math.min(...timed), worst = Math.max(...timed);
   const n = w.laps.length;
   ol.append(
     row('head', [span('', 'Round'), span('', 'Time'), span('', 'Total')]),
