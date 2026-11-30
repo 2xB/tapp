@@ -1164,6 +1164,21 @@ function drawRoll(now) {
     rollHits.push({ l: x1, r: x2, key: g.key, expanded: true });
   }
 
+  // Hovered round on the time axis: tinted band + edge marks in the stopwatch's colour
+  // (its start/end clock times are labelled below, before all other labels).
+  let hx = null;
+  if (hs) {
+    const x1 = x(hs[0]), x2 = Math.max(x(hs[1]), x1 + 1);
+    ctx.fillStyle = color(hw, 50);
+    ctx.globalAlpha = 0.25;
+    ctx.fillRect(x1, rollH, x2 - x1, AXIS);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = color(hw, 28);
+    ctx.fillRect(x1, rollH, 1, AXIS);
+    ctx.fillRect(x2 - 1, rollH, 1, AXIS);
+    hx = [x1, x2];
+  }
+
   // Labels: gap durations first (they matter most), then clock times where there's room.
   ctx.font = `10px ${css.getPropertyValue('--font')}`;
   ctx.textBaseline = 'top';
@@ -1178,6 +1193,28 @@ function drawRoll(now) {
     ctx.fillStyle = colour;
     ctx.fillText(text, left, rollH + 2);
   };
+  if (hx) {
+    // Start/end of the hovered round: inside the band at its edges, or one combined label
+    // ("start – end") centred on it when the band is too narrow for both.
+    const a = clock(hs[0]), b = hs[1] >= now - 1 ? 'now' : clock(hs[1]);
+    const place = (text, left) => {
+      const tw = ctx.measureText(text).width;
+      left = Math.min(Math.max(left, 0), cssW - tw);
+      taken.push([left, left + tw]);
+      ctx.fillText(text, left, rollH + 2);
+    };
+    ctx.font = `600 10px ${css.getPropertyValue('--font')}`;
+    ctx.fillStyle = css.getPropertyValue('--text').trim();
+    const wa = ctx.measureText(a).width, wb = ctx.measureText(b).width;
+    if (hx[1] - hx[0] >= wa + wb + 12) {
+      place(a, hx[0] + 3);
+      place(b, hx[1] - 3 - wb);
+    } else {
+      const text = `${a} – ${b}`;
+      place(text, (hx[0] + hx[1]) / 2 - ctx.measureText(text).width / 2);
+    }
+    ctx.font = `10px ${css.getPropertyValue('--font')}`;
+  }
   for (const p of pieces) if (p.gap) label(fmtGap(p.len), (p.x1 + p.x2) / 2, mutedC, true);
   for (const g of open) label(`◂ ${fmtGap(g.len)} ▸`, (x(g.g1) + x(g.g2)) / 2, mutedC, true);
   const opts = step < 60_000 ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' };
