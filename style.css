@@ -56,8 +56,13 @@
 
 * { box-sizing: border-box; }
 
-html, body { margin: 0; height: 100%; }
-body { height: 100dvh; }
+html, body { margin: 0; }
+/* The app frame is pinned to the screen edges instead of sized with 100%/100dvh: after an
+   automatic update reload on Android, Chrome can report a too-tall viewport until the app is
+   restarted, which made the whole page scroll. A fixed, inset-0 body always matches the visible
+   screen; only <main> scrolls. */
+html { height: 100%; overflow: hidden; overscroll-behavior: none; }
+body { position: fixed; inset: 0; overflow: hidden; }
 
 body {
   background-color: var(--bg);
