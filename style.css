@@ -401,6 +401,26 @@ main {
 @media (hover: hover) { .rname:hover { border-bottom-color: var(--muted); } }
 .rname:focus { outline: none; border-bottom: 1px solid var(--c); }
 
+/* Confirmation dialog: a small paper sheet over a dimmed page. */
+#dlg {
+  width: min(24em, calc(100vw - 32px));
+  padding: 18px 18px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-solid);
+  color: var(--text);
+  box-shadow: 2px 2px 0 var(--shadow), 0 12px 32px rgba(0, 0, 0, .18);
+  font: 15px/1.45 var(--font);
+}
+#dlg::backdrop { background: rgba(59, 42, 28, .35); }
+#dlg h2 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
+#dlg p { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+#dlg .dlg-btns { display: flex; justify-content: flex-end; gap: 8px; }
+#dlg #dlgOk { background: var(--bad); border-color: var(--bad); color: var(--panel-solid); }
+#dlg[open] { animation: dlg-in .12s ease-out; }
+@keyframes dlg-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { #dlg[open] { animation: none; } }
+
 #toast {
   position: fixed;
   left: 50%;

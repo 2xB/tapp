@@ -57,6 +57,15 @@
 
   <div id="toast" role="status" aria-live="polite"></div>
 
+  <dialog id="dlg" aria-labelledby="dlgTitle" aria-describedby="dlgMsg">
+    <h2 id="dlgTitle"></h2>
+    <p id="dlgMsg"></p>
+    <div class="dlg-btns">
+      <button type="button" id="dlgCancel">Cancel</button>
+      <button type="button" id="dlgOk" class="primary">OK</button>
+    </div>
+  </dialog>
+
   <template id="item">
     <li class="sw">
       <label class="label">

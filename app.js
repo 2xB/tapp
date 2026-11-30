@@ -216,7 +216,7 @@ function onPress(el, fn, { activation = false } = {}) {
     if (activation && e.pointerType !== 'mouse') return;
     pressed = true;
     clearTimeout(timer);
-    // Fallback reset in case no pointerup arrives (e.g. a confirm() dialog swallowed it).
+    // Fallback reset in case no pointerup arrives (e.g. a dialog opened and took the pointer).
     timer = setTimeout(() => { pressed = false; }, 1500);
     fn();
   });
@@ -261,16 +261,18 @@ function lap(w) {
   commit();
 }
 
-function reset(w) {
-  if ((elapsed(w, Date.now()) > 5000 || w.laps.length) && !confirm(`Reset “${w.name}”?`)) return;
+async function reset(w) {
+  if ((elapsed(w, Date.now()) > 5000 || w.laps.length)
+    && !(await ask(`Reset “${w.name}”?`, 'Its time and all its rounds will be cleared.', 'Reset'))) return;
   w.segs = isRunning(w) ? [[Date.now(), null]] : [];
   w.laps = [];
   w.cur = '';
   commit();
 }
 
-function remove(w) {
-  if (elapsed(w, Date.now()) > 5000 && !confirm(`Delete “${w.name}”?`)) return;
+async function remove(w) {
+  if (elapsed(w, Date.now()) > 5000
+    && !(await ask(`Delete “${w.name}”?`, 'The stopwatch, its time and its rounds will be removed.', 'Delete'))) return;
   watches = watches.filter((x) => x !== w);
   commit();
 }
@@ -282,10 +284,11 @@ function pauseAll() {
 }
 
 // Delete every stopwatch (after confirming; suggests downloading first).
-function clearAll() {
+async function clearAll() {
   if (!watches.length) return toast('Nothing to clear');
   const n = watches.length;
-  if (!confirm(`Delete all ${n} stopwatch${n > 1 ? 'es' : ''} in “${activeTab().name}” with their rounds?\n\nThis can't be undone — use “Download” first to keep a copy.`)) return;
+  if (!(await ask(`Clear “${activeTab().name}”?`,
+    `All ${n} stopwatch${n > 1 ? 'es' : ''} in this set and their rounds will be deleted. This can’t be undone. Use “Download” first to keep a copy.`, 'Delete all'))) return;
   watches = [];
   openRounds.clear();
   expandedGaps.clear();
@@ -416,6 +419,39 @@ function commit() {
   tick();
 }
 
+// ---------- confirmation dialog ----------
+// In-app replacement for confirm(), styled like the rest of the app. Resolves true only when the
+// (red, destructive) confirm button is clicked. Cancel has the focus, so Enter never deletes by
+// accident; Escape and tapping outside the dialog also cancel.
+const dlg = $('#dlg');
+let dlgResolve = null;
+
+function ask(title, message, okLabel = 'OK') {
+  if (dlgResolve) dlgResolve(false); // only one at a time
+  $('#dlgTitle').textContent = title;
+  $('#dlgMsg').textContent = message;
+  $('#dlgOk').textContent = okLabel;
+  return new Promise((resolve) => {
+    dlgResolve = resolve;
+    dlg.showModal();
+    $('#dlgCancel').focus();
+  });
+}
+
+function closeDialog(ok) {
+  const r = dlgResolve;
+  dlgResolve = null;
+  if (dlg.open) dlg.close();
+  r?.(ok);
+}
+
+// Dialog buttons act on release like regular buttons (unlike the rest of the app, which acts on
+// press): a decision should be possible to abort by sliding the finger off the button.
+$('#dlgOk').addEventListener('click', () => closeDialog(true));
+$('#dlgCancel').addEventListener('click', () => closeDialog(false));
+dlg.addEventListener('cancel', (e) => { e.preventDefault(); closeDialog(false); }); // Escape
+dlg.addEventListener('click', (e) => { if (e.target === dlg) closeDialog(false); }); // backdrop
+
 // ---------- tabs ----------
 
 const tabBar = $('#tabs');
@@ -444,11 +480,13 @@ function addTab() {
   switchTab(t.id);
 }
 
-function deleteTab(id) {
+async function deleteTab(id) {
   const t = state.tabs.find((x) => x.id === id);
   if (!t || state.tabs.length < 2) return;
   const n = t.watches.length;
-  if (n && !confirm(`Delete the set “${t.name}” with its ${n} stopwatch${n > 1 ? 'es' : ''}?\n\nThis can't be undone — use “Download” first to keep a copy.`)) return;
+  if (n && !(await ask(`Delete the set “${t.name}”?`,
+    `Its ${n} stopwatch${n > 1 ? 'es' : ''} and their rounds will be deleted. This can’t be undone. Use “Download” first to keep a copy.`, 'Delete set'))) return;
+  if (!state.tabs.includes(t) || state.tabs.length < 2) return; // changed while the dialog was open
   const i = state.tabs.indexOf(t);
   state.tabs.splice(i, 1);
   // Point `watches` at the neighbour before switching, so nothing is saved into the wrong tab.
